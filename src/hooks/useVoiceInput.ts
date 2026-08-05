@@ -17,7 +17,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
   const initialTextRef = useRef<string>('');
-  const finalTranscriptRef = useRef<string>('');
 
   const isSupported =
     typeof window !== 'undefined' &&
@@ -71,7 +70,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       recognition.lang = 'tr-TR';
 
       initialTextRef.current = currentText.trim();
-      finalTranscriptRef.current = '';
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -79,32 +77,26 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       };
 
       recognition.onresult = (event: any) => {
-        let interimTranscript = '';
+        let finalText = '';
+        let interimText = '';
 
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
+        for (let i = 0; i < event.results.length; i++) {
           const result = event.results[i];
           const transcript = result[0]?.transcript || '';
-
           if (result.isFinal) {
-            finalTranscriptRef.current += transcript;
+            finalText += transcript + ' ';
           } else {
-            interimTranscript += transcript;
+            interimText += transcript;
           }
         }
 
-        const currentRecognized = [finalTranscriptRef.current, interimTranscript]
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .join(' ');
+        const currentRecognized = (finalText + interimText).trim();
 
-        const combined = [initialTextRef.current, currentRecognized]
-          .map((s) => s.trim())
-          .filter(Boolean)
-          .join(' ');
+        const combined = initialTextRef.current
+          ? `${initialTextRef.current} ${currentRecognized}`.trim()
+          : currentRecognized;
 
-        if (combined) {
-          onTranscript(combined);
-        }
+        onTranscript(combined);
       };
 
       recognition.onerror = (event: any) => {
