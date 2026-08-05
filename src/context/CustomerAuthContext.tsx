@@ -82,7 +82,7 @@ const acquireGoogleIdToken = (): Promise<string> => {
       return reject(new Error('Pencere bileşeni bulunamadı.'));
     }
 
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '828751512411-ugra.apps.googleusercontent.com';
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '43567125632-3p2uri5kgb5inrjrq0vslla78mpjk79v.apps.googleusercontent.com';
 
     const handleCredentialResponse = (response: any) => {
       if (response && response.credential) {
