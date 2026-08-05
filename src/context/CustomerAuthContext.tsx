@@ -17,17 +17,55 @@ declare global {
 }
 
 /**
+ * Helper to compute SHA-256 hash in hex format using Web Crypto API.
+ */
+const sha256Hex = async (str: string): Promise<string> => {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(str);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+};
+
+/**
+ * Helper to parse JWT payload to read claims (e.g. nonce) from Google's id_token.
+ */
+const parseJwtPayload = (token: string): any => {
+  try {
+    const base64Url = token.split('.')[1];
+    if (!base64Url) return null;
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split('')
+        .map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+    return JSON.parse(jsonPayload);
+  } catch (e) {
+    return null;
+  }
+};
+
+/**
  * Direct Google OAuth 2.0 Implicit Popup as a fallback when GIS One-Tap/Prompt is suppressed.
  * Opens authentication directly on accounts.google.com with zero Supabase Hosted OAuth redirects.
  */
-const openGoogleOAuthPopup = (clientId: string): Promise<string> => {
+const openGoogleOAuthPopup = (clientId: string, hashedNonce: string): Promise<string> => {
   return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined') return reject(new Error('Pencere bileşeni bulunamadı.'));
+    if (typeof window === 'undefined') {
+      const err = new Error('Pencere bileşeni bulunamadı.');
+      console.error('[DEBUG Google OAuth HATA]', err);
+      return reject(err);
+    }
 
     const redirectUri = window.location.origin;
-    const nonce = Math.random().toString(36).substring(2);
     const scope = encodeURIComponent('openid profile email');
-    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=id_token&scope=${scope}&nonce=${nonce}&prompt=select_account`;
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=id_token&scope=${scope}&nonce=${encodeURIComponent(hashedNonce)}&prompt=select_account`;
+
+    console.log('[Google OAuth] Client ID:', clientId);
+    console.log('[Google OAuth] Redirect URI:', redirectUri);
+    console.log('[Google OAuth] Authorize URL:', authUrl);
 
     const width = 500;
     const height = 600;
@@ -41,14 +79,18 @@ const openGoogleOAuthPopup = (clientId: string): Promise<string> => {
     );
 
     if (!popup) {
-      return reject(new Error('Açılır pencere (popup) engellendi. Lütfen tarayıcı izinlerinizi kontrol edin.'));
+      const err = new Error('Açılır pencere (popup) engellendi. Lütfen tarayıcı izinlerinizi kontrol edin.');
+      console.error('[DEBUG Google OAuth Popup HATA]', err);
+      return reject(err);
     }
 
     const checkPopupInterval = setInterval(() => {
       try {
         if (popup.closed) {
           clearInterval(checkPopupInterval);
-          reject(new Error('Google giriş penceresi kapatıldı.'));
+          const err = new Error('Google giriş penceresi kapatıldı.');
+          console.warn('[DEBUG Google OAuth Popup]', err.message);
+          reject(err);
           return;
         }
 
@@ -60,10 +102,16 @@ const openGoogleOAuthPopup = (clientId: string): Promise<string> => {
 
           const params = new URLSearchParams(hash.replace(/^#/, ''));
           const idToken = params.get('id_token');
+          const hasToken = !!idToken;
+
+          console.log('[DEBUG Step 1] Popup Google id_token geldi mi?:', hasToken ? 'EVET' : 'HAYIR');
           if (idToken) {
+            console.log('[DEBUG Step 2] id_token uzunluğu:', idToken.length, 'karakter');
             resolve(idToken);
           } else {
-            reject(new Error('Google OAuth yanıtında id_token bulunamadı.'));
+            const err = new Error('Google OAuth yanıtında id_token bulunamadı.');
+            console.error('[DEBUG Step 1 & 2 HATA] Popup hash:', hash, err);
+            reject(err);
           }
         }
       } catch (e) {
@@ -76,19 +124,28 @@ const openGoogleOAuthPopup = (clientId: string): Promise<string> => {
 /**
  * Directly triggers Google Identity Services (GIS) / Google OAuth flow to acquire a Google ID Token.
  */
-const acquireGoogleIdToken = (): Promise<string> => {
+const acquireGoogleIdToken = (hashedNonce: string): Promise<string> => {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
-      return reject(new Error('Pencere bileşeni bulunamadı.'));
+      const err = new Error('Pencere bileşeni bulunamadı.');
+      console.error('[DEBUG Google OAuth HATA]', err);
+      return reject(err);
     }
 
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '43567125632-3p2uri5kgb5inrjrq0vslla78mpjk79v.apps.googleusercontent.com';
 
     const handleCredentialResponse = (response: any) => {
-      if (response && response.credential) {
-        resolve(response.credential);
+      const idToken = response?.credential;
+      const hasToken = !!idToken;
+      console.log('[DEBUG Step 1] Google GIS credential / id_token geldi mi?:', hasToken ? 'EVET' : 'HAYIR', response);
+
+      if (idToken) {
+        console.log('[DEBUG Step 2] id_token uzunluğu:', idToken.length, 'karakter');
+        resolve(idToken);
       } else {
-        reject(new Error('Google kimlik doğrulamasından id_token alınamadı.'));
+        const err = new Error('Google kimlik doğrulamasından id_token alınamadı.');
+        console.error('[DEBUG Step 1 & 2 HATA] GIS yanıtı:', response, err);
+        reject(err);
       }
     };
 
@@ -101,17 +158,20 @@ const acquireGoogleIdToken = (): Promise<string> => {
         window.google.accounts.id.initialize({
           client_id: clientId,
           callback: handleCredentialResponse,
+          nonce: hashedNonce,
           auto_select: false,
           cancel_on_tap_outside: true,
         });
 
         window.google.accounts.id.prompt((notification: any) => {
           if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-            openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+            console.log('[DEBUG Google GIS] One-Tap gösterilemedi veya atlandı, Popup akışına geçiliyor...', notification);
+            openGoogleOAuthPopup(clientId, hashedNonce).then(resolve).catch(reject);
           }
         });
       } catch (err) {
-        openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+        console.warn('[DEBUG Google GIS] GIS başlatılamadı, Popup akışına geçiliyor:', err);
+        openGoogleOAuthPopup(clientId, hashedNonce).then(resolve).catch(reject);
       }
     };
 
@@ -130,8 +190,9 @@ const acquireGoogleIdToken = (): Promise<string> => {
       script.async = true;
       script.defer = true;
       script.onload = launchGis;
-      script.onerror = () => {
-        openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+      script.onerror = (e) => {
+        console.error('[DEBUG Google GIS] GIS Script yükleme hatası:', e);
+        openGoogleOAuthPopup(clientId, hashedNonce).then(resolve).catch(reject);
       };
       document.head.appendChild(script);
     }
@@ -185,6 +246,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [error, setError] = useState<string | null>(null);
 
   const fetchUserProfile = useCallback(async (authUser: User | null): Promise<UserProfile | null> => {
+    console.log('[DEBUG Step 9] fetchUserProfile() çağrıldı. User ID:', authUser?.id);
     if (!authUser) {
       setProfile(null);
       setRole('customer');
@@ -195,11 +257,18 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     if (isSupabaseConfigured && supabaseCustomer && authUser?.id && isUUID(authUser.id)) {
       try {
+        console.log('[DEBUG Step 9] profiles tablosu sorgulanıyor (select * where id =', authUser.id, ')...');
         const { data, error: profileErr } = await supabaseCustomer
           .from('profiles')
           .select('*')
           .eq('id', authUser.id)
           .maybeSingle();
+
+        if (profileErr) {
+          console.error('[DEBUG Step 9 HATA] profiles tablosu sorgu hatası:', profileErr);
+        } else {
+          console.log('[DEBUG Step 9] profiles tablosu sorgu sonucu (data):', data);
+        }
 
         if (!profileErr && data) {
           const meta = authUser.user_metadata || {};
@@ -217,10 +286,15 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
 
           if (updatedName !== data.full_name || updatedAvatar !== data.avatar_url) {
-            await supabaseCustomer
+            console.log('[DEBUG Step 9] profiles tablosu güncelleniyor (full_name/avatar)...');
+            const { error: updateErr } = await supabaseCustomer
               .from('profiles')
               .update({ full_name: updatedName, avatar_url: updatedAvatar })
               .eq('id', authUser.id);
+
+            if (updateErr) {
+              console.error('[DEBUG Step 9 HATA] profiles güncelleme hatası:', updateErr);
+            }
           }
 
           loadedProfile = {
@@ -237,6 +311,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
           };
         } else {
           // Profile does not exist in public.profiles table yet (e.g. first Google sign in)
+          console.log('[DEBUG Step 9] profiles tablosunda profil bulunamadı. Otomatik yeni profil oluşturuluyor (upsert)...');
           const meta = authUser.user_metadata || {};
           const fullName = meta.full_name || meta.name || (authUser.email ? authUser.email.split('@')[0] : 'Kullanıcı');
           const avatarUrl = meta.avatar_url || meta.picture || '';
@@ -258,6 +333,12 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
             .select('*')
             .maybeSingle();
 
+          if (upsertErr) {
+            console.error('[DEBUG Step 9 HATA] Customer profile upsert hatası:', upsertErr);
+          } else {
+            console.log('[DEBUG Step 9] Customer profile upsert sonucu:', upserted);
+          }
+
           if (!upsertErr && upserted) {
             loadedProfile = {
               id: upserted.id,
@@ -271,16 +352,15 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
               assistant_id: upserted.assistant_id,
               created_at: upserted.created_at,
             };
-          } else if (upsertErr) {
-            console.warn('Customer profile auto-creation warning:', upsertErr);
           }
         }
       } catch (err) {
-        console.warn('Customer profiles table query fallback:', err);
+        console.error('[DEBUG Step 9 HATA] Customer profiles tablosu istisnası:', err);
       }
     }
 
     if (!loadedProfile) {
+      console.log('[DEBUG Step 9] Local fallback profile oluşturuldu.');
       const meta = authUser.user_metadata || {};
       const metaRole = (meta.role as UserRole) || 'customer';
       const isAdmin = authUser.email === 'admin@ugra.app' || meta.is_admin === true;
@@ -309,46 +389,34 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async function initAuth() {
       if (isSupabaseConfigured && supabaseCustomer) {
         try {
-          // Check if arriving from OAuth redirect with token or code
-          const hash = typeof window !== 'undefined' ? window.location.hash : '';
-          const search = typeof window !== 'undefined' ? window.location.search : '';
-          const hasOAuthParams = hash.includes('access_token=') || hash.includes('error=') || search.includes('code=');
-
           const { data: { session } } = await supabaseCustomer.auth.getSession();
+          console.log('[DEBUG InitAuth] Mevcut session var mı?:', !!session);
           if (session?.user && mounted) {
             setUser(session.user);
             await fetchUserProfile(session.user);
           }
-
-          // Clean up OAuth tokens / code from URL bar for direct seamless look
-          if (hasOAuthParams && typeof window !== 'undefined' && window.history?.replaceState) {
-            const cleanUrl = window.location.pathname + window.location.search.replace(/(\?|&)code=[^&]*/, '').replace(/^&/, '?');
-            window.history.replaceState({}, document.title, cleanUrl || '/');
-          }
         } catch (err: any) {
-          console.error('Customer Auth initialization error:', err);
+          console.error('[DEBUG InitAuth HATA] Customer Auth initialization error:', err);
         } finally {
           if (mounted) setLoading(false);
         }
 
         const { data: authListener } = supabaseCustomer.auth.onAuthStateChange(async (event: string | null, session: any) => {
+          console.log('[DEBUG Step 6] onAuthStateChange tetiklendi! Event:', event);
+          console.log('[DEBUG Step 7] session oluştu mu?:', !!session, session);
+          console.log('[DEBUG Step 8] user oluştu mu?:', !!session?.user, session?.user);
+
           if (!mounted) return;
           const currentUser = session?.user || null;
           setUser(currentUser);
           if (currentUser) {
+            console.log('[DEBUG Step 9] onAuthStateChange üzerinden profiles tablosuna erişiliyor...');
             await fetchUserProfile(currentUser);
           } else {
             setProfile(null);
             setRole('customer');
           }
           setLoading(false);
-
-          // Clean up address bar when signed in via OAuth callback
-          if (event === 'SIGNED_IN' && typeof window !== 'undefined' && window.history?.replaceState) {
-            if (window.location.hash.includes('access_token') || window.location.search.includes('code=')) {
-              window.history.replaceState({}, document.title, window.location.pathname);
-            }
-          }
         });
 
         return () => {
@@ -486,51 +554,90 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const signInWithGoogle = async () => {
     setError(null);
     setLoading(true);
+    console.log('[DEBUG Google Auth Flow] signInWithGoogle() başlatıldı...');
 
     try {
       if (!isSupabaseConfigured || !supabaseCustomer) {
         const errorMsg = 'Supabase bağlantısı henüz yapılandırılmamış.';
+        console.error('[DEBUG Google Auth HATA]', errorMsg);
         setError(errorMsg);
         setLoading(false);
         return { success: false, error: errorMsg };
       }
 
-      // 1. Directly acquire Google ID Token from Google (accounts.google.com)
-      const googleIdToken = await acquireGoogleIdToken();
+      // 1. Generate Raw Nonce and compute SHA-256 for Google
+      const rawNonce = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
+
+      const hashedNonce = await sha256Hex(rawNonce);
+
+      console.log('[NONCE] Üretilen (Raw Nonce):', rawNonce);
+      console.log('[NONCE] SHA-256 (Google\'a Gönderilen Hashed Nonce):', hashedNonce);
+
+      // 2. Directly acquire Google ID Token from Google with SHA-256 hashed nonce
+      console.log('[DEBUG Step 1 & 2] Google ID token ediniliyor (GIS / Popup)...');
+      const googleIdToken = await acquireGoogleIdToken(hashedNonce);
+
+      console.log('[DEBUG Step 1] googleIdToken alındı mı?:', !!googleIdToken ? 'EVET' : 'HAYIR');
+      console.log('[DEBUG Step 2] id_token uzunluğu:', googleIdToken?.length || 0, 'karakter');
+      console.log('[Google] id_token:', googleIdToken);
 
       if (!googleIdToken) {
         const msg = 'Google kimlik doğrulama tokenı alınamadı.';
+        console.error('[DEBUG Step 1 & 2 HATA]', msg);
         setError(msg);
         setLoading(false);
         return { success: false, error: msg };
       }
 
-      // 2. Pass Google ID Token to Supabase Auth (signInWithIdToken)
-      // Completely bypasses Supabase Hosted OAuth page (no *.supabase.co redirect)
+      // 3. Parse Google id_token to inspect the nonce claim inside JWT
+      const jwtPayload = parseJwtPayload(googleIdToken);
+      const googleTokenNonce = jwtPayload?.nonce;
+
+      console.log('[Google] id_token içindeki nonce claim:', googleTokenNonce);
+      console.log('[NONCE] Supabase\'e gönderilen (Raw Nonce):', rawNonce);
+      console.log('[NONCE Doğrulama] Google id_token nonce == SHA256(Raw Nonce)?:', googleTokenNonce === hashedNonce ? 'EŞLEŞTİ (GEÇERLİ)' : 'UYUŞMADI!');
+
+      // 4. Pass Google ID Token & rawNonce to Supabase Auth (signInWithIdToken)
+      // Supabase Auth hashes rawNonce internally using SHA-256 and matches it against id_token.payload.nonce
+      console.log('[Supabase] signInWithIdToken start');
       const { data, error: idTokenErr } = await supabaseCustomer.auth.signInWithIdToken({
         provider: 'google',
         token: googleIdToken,
+        nonce: rawNonce,
       });
 
+      // 4 & 5. signInWithIdToken sonucunda dönen data ve error
+      console.log('[DEBUG Step 4] signInWithIdToken() sonucunda dönen data:', data);
+
       if (idTokenErr) {
-        console.error('Supabase Google ID Token giriş hatası:', idTokenErr);
+        console.error('[Supabase] signInWithIdToken error', idTokenErr);
         setError(idTokenErr.message);
         setLoading(false);
         return { success: false, error: idTokenErr.message };
       }
 
+      console.log('[Supabase] signInWithIdToken success');
+
+      // 7 & 8. Session & User kontrolü
+      console.log('[DEBUG Step 7] Session oluştu mu?:', !!data?.session ? 'EVET' : 'HAYIR', data?.session);
+      console.log('[DEBUG Step 8] User oluştu mu?:', !!data?.user ? 'EVET' : 'HAYIR', data?.user);
+
       if (data?.user) {
         setUser(data.user);
-        await fetchUserProfile(data.user);
+        console.log('[DEBUG Step 9] profiles tablosuna erişiliyor... User ID:', data.user.id);
+        const userProf = await fetchUserProfile(data.user);
+        console.log('[DEBUG Step 9] profiles sonucu (profile):', userProf);
         setLoading(false);
-        return { success: true, user: data.user };
+        return { success: true, user: data.user, profile: userProf || undefined };
       }
 
       setLoading(false);
       return { success: true };
     } catch (err: any) {
       const msg = err?.message || 'Google ile giriş yapılırken bir hata oluştu.';
-      console.error('Google Auth istisnası:', err);
+      console.error('[DEBUG Google Auth Flow İSTİSNA HATA]:', err);
       setError(msg);
       setLoading(false);
       return { success: false, error: msg };
