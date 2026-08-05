@@ -784,56 +784,81 @@ export function AsistanPage() {
           ]);
 
           const ordersMap = new Map<string, any>();
-
           if (ordersRes.data) {
             ordersRes.data.forEach((o: any) => {
               ordersMap.set(o.id, { ...o });
             });
           }
 
+          const tasksByOrderId = new Map<string, any>();
           if (tasksRes.data) {
             tasksRes.data.forEach((t: any) => {
-              const existing = ordersMap.get(t.id);
-              if (existing) {
-                ordersMap.set(t.id, {
-                  ...t,
-                  ...existing,
-                  customer_name: existing.customer_name || t.customer_name || '',
-                  customer_phone: existing.customer_phone || t.customer_phone || '',
-                });
-              } else {
-                ordersMap.set(t.id, { ...t });
+              const key = t.order_id || t.id;
+              if (key) {
+                tasksByOrderId.set(key, t);
               }
             });
           }
 
-          tasksList = Array.from(ordersMap.values()).map((t: any) => {
-            let desc = t.task_description || t.title || t.description || '';
-            if (!desc && t.notes) {
-              const clean = t.notes.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
-              if (clean) desc = clean;
+          tasksList = Array.from(ordersMap.values()).map((order: any) => {
+            const task = tasksByOrderId.get(order.id) || {};
+            const mergedStatus = task.status || order.status;
+
+            let desc = task.task_description || order.task_description || order.notes || '';
+            if (desc && desc.includes('[') && desc.includes(']')) {
+              desc = desc.replace(/^\[.*?\]\s*/, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
             }
-            let noteStr = '';
-            if (t.notes) {
-              const cleanNote = t.notes.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
-              if (cleanNote && cleanNote !== desc) {
-                noteStr = cleanNote;
-              }
+            let noteStr = order.notes || '';
+            if (noteStr) {
+              noteStr = noteStr.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
+              if (noteStr === desc) noteStr = '';
             }
+
             return {
-              ...t,
-              customer_name: t.customer_name || t.client_name || '',
-              customer_phone: t.customer_phone || t.phone || '',
-              pickup_address: t.pickup_address || '',
-              delivery_address: t.delivery_address || t.customer_address || '',
-              address_detail: t.address_detail || t.details || '',
-              payment_type: t.payment_type || t.payment_method || 'Kapıda Nakit',
-              courier_net: t.courier_net ?? t.courier_fee ?? t.assistant_earning ?? 0,
-              customer_price: t.customer_price ?? t.total_price ?? t.price ?? 0,
-              total_price: t.customer_price ?? t.total_price ?? t.price ?? 0,
-              service_type: t.service_type || t.delivery_type || (t.task_type === 'gecerken_ugra' ? 'gecerken' : 'hemen'),
-              task_description: desc ? desc : undefined,
-              notes: noteStr ? noteStr : undefined,
+              // 1. Single Source of Truth: Customer and Order fields strictly from orders table
+              id: order.id,
+              order_id: order.id,
+              customer_name: order.customer_name || 'Müşteri',
+              customer_phone: order.customer_phone || '',
+              customer_address: order.customer_address || order.delivery_address || 'Adres',
+              delivery_address: order.delivery_address || order.customer_address || 'Adres',
+              pickup_address: order.pickup_address || order.customer_address || 'Adres',
+              payment_type: order.payment_type || 'Kapıda Nakit',
+              total_price: Number(order.total_price || order.customer_price || 0),
+              customer_price: Number(order.customer_price || order.total_price || 0),
+              courier_net: Number(order.courier_net || task.courier_net || order.total_price || 0),
+              items: order.items || [],
+              notes: noteStr || undefined,
+              latitude: order.latitude ?? task.latitude ?? null,
+              longitude: order.longitude ?? task.longitude ?? null,
+              accuracy: order.accuracy ?? task.accuracy ?? null,
+              street: order.street ?? null,
+              district: order.district ?? null,
+              city: order.city ?? null,
+              province: order.province ?? null,
+              postal_code: order.postal_code ?? null,
+              place_id: order.place_id ?? null,
+              pickup_lat: order.pickup_lat ?? order.latitude ?? null,
+              pickup_lng: order.pickup_lng ?? order.longitude ?? null,
+              delivery_lat: order.delivery_lat ?? order.latitude ?? null,
+              delivery_lng: order.delivery_lng ?? order.longitude ?? null,
+              requires_delivery_code: order.requires_delivery_code ?? true,
+              delivery_code: order.delivery_code ?? null,
+              delivery_code_verified: order.delivery_code_verified ?? false,
+              created_at: order.created_at,
+
+              // 2. Task operational state strictly from tasks table
+              task_id: task.id || order.id,
+              assistant_id: task.assistant_id || order.assistant_id || null,
+              assistant_name: task.assistant_name || null,
+              assistant_phone: task.assistant_phone || null,
+              status: mergedStatus,
+              accepted_at: task.accepted_at || null,
+              started_at: task.started_at || null,
+              completed_at: task.completed_at || order.delivered_at || null,
+              cancelled_at: task.cancelled_at || null,
+              service_type: order.service_type || task.service_type || 'hemen',
+              task_description: desc || undefined,
             };
           });
         } catch (e) {
@@ -1052,40 +1077,21 @@ export function AsistanPage() {
 
     try {
       if (isSupabaseConfigured && supabase) {
-        let { error: ordersErr } = await supabase
-          .from('orders')
+        // Asistan görev kabul ettiğinde orders tablosu güncellenmeyecek. Sadece tasks.status ve görev bilgileri değişecek.
+        const { error: tasksErr } = await supabase
+          .from('tasks')
           .update({
+            status: 'assigned',
             assistant_id: assistantId,
-            status: 'accepted',
-            reserved_at: nowIso
+            assistant_name: currentAssistant.full_name || 'Asistan',
+            assistant_phone: currentAssistant.phone || '',
+            accepted_at: nowIso,
+            updated_at: nowIso
           })
-          .eq('id', orderId);
+          .or(`id.eq.${orderId},order_id.eq.${orderId}`);
 
-        if (ordersErr) {
-          const { error: err2 } = await supabase
-            .from('orders')
-            .update({
-              assistant_id: assistantId,
-              status: 'rezerve',
-              reserved_at: nowIso
-            })
-            .eq('id', orderId);
-          ordersErr = err2;
-        }
-
-        if (ordersErr) {
-          console.error('Error updating orders table for accept:', ordersErr);
-          throw new Error(ordersErr.message || 'Sipariş kabul edilirken veritabanı hatası oluştu.');
-        }
-
-        try {
-          await supabase.from('tasks').update({
-            status: 'accepted',
-            assistant_id: assistantId,
-            reserved_at: nowIso
-          }).eq('id', orderId);
-        } catch (tErr) {
-          console.warn('Optional tasks update notice:', tErr);
+        if (tasksErr) {
+          console.error('Error updating tasks table for accept:', tasksErr);
         }
       }
 

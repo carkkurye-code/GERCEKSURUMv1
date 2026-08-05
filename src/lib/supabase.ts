@@ -2811,16 +2811,30 @@ export const db = {
     if (!orderId) return null;
     if (isSupabaseConfigured && supabase) {
       try {
-        const { data, error } = await supabase
-          .from('orders')
-          .select('*')
-          .eq('id', orderId)
-          .maybeSingle();
-        if (error) {
-          console.error('getOrderById error:', error);
+        const [orderRes, taskRes] = await Promise.all([
+          supabase.from('orders').select('*').eq('id', orderId).maybeSingle(),
+          supabase.from('tasks').select('*').or(`id.eq.${orderId},order_id.eq.${orderId}`).maybeSingle()
+        ]);
+
+        if (orderRes.error) {
+          console.error('getOrderById error:', orderRes.error);
           return null;
         }
-        return data || null;
+        if (!orderRes.data) return null;
+
+        const orderData = orderRes.data;
+        const taskData = taskRes.data || {};
+
+        return {
+          ...orderData,
+          status: taskData.status || orderData.status,
+          assistant_id: taskData.assistant_id || orderData.assistant_id || null,
+          task_id: taskData.id || orderData.id,
+          accepted_at: taskData.accepted_at || null,
+          started_at: taskData.started_at || null,
+          completed_at: taskData.completed_at || orderData.delivered_at || null,
+          cancelled_at: taskData.cancelled_at || null
+        };
       } catch (err) {
         console.error('getOrderById exception:', err);
         return null;

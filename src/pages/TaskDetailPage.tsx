@@ -148,8 +148,9 @@ export function TaskDetailPage() {
           }).eq('id', order.id),
           supabase.from('tasks').update({
             status: 'completed',
-            delivered_at: nowIso
-          }).eq('id', order.id)
+            completed_at: nowIso,
+            updated_at: nowIso
+          }).or(`id.eq.${order.id},order_id.eq.${order.id}`)
         ]);
       } else {
         await db.updateOrderStatus(order.id, 'teslim_edildi');

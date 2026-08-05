@@ -356,7 +356,7 @@ export function StoreFront() {
 
   const [gpsLocation, setGpsLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [isLocating, setIsLocating] = useState(false);
-  const [locationStatusMsg, setLocationStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [locationStatusMsg, setLocationStatusMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [orderNote, setOrderNote] = useState('');
   const [paymentType, setPaymentType] = useState<'kapida_nakit' | 'kapida_kart'>('kapida_kart');
   const [orderSubmitting, setOrderSubmitting] = useState(false);

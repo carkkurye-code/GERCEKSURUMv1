@@ -153,53 +153,27 @@ export class LiveDispatchService {
 
       const rawPayload: Record<string, any> = {
         id: validOrderId,
+        order_id: validOrderId,
         customer_id: customerId && isUUID(customerId) ? customerId : null,
         partner_id: partnerUuid,
         assistant_id: null,
         status: 'created',
         task_description: taskDesc,
-        pickup_address: order.pickup_address || order.customer_address || 'Adres',
-        delivery_address: order.delivery_address || order.customer_address || 'Adres',
-        pickup_lat: (order as any).pickup_lat ?? order.latitude ?? null,
-        pickup_lng: (order as any).pickup_lng ?? order.longitude ?? null,
-        delivery_lat: (order as any).delivery_lat ?? order.latitude ?? null,
-        delivery_lng: (order as any).delivery_lng ?? order.longitude ?? null,
-        street: (order as any).street ?? null,
-        district: (order as any).district ?? null,
-        city: (order as any).city ?? null,
-        province: (order as any).province ?? null,
-        postal_code: (order as any).postal_code ?? null,
-        place_id: (order as any).place_id ?? null,
-        latitude: order.latitude ?? null,
-        longitude: order.longitude ?? null,
-        accuracy: (order as any).accuracy ?? null,
-        total_price: priceVal,
-        customer_price: customerPriceVal,
         courier_net: courierNetVal,
         distance_km: distanceKmVal,
         estimated_minutes: estimatedMinutesVal,
         service_type: order.service_type || 'hemen',
-        base_price: order.base_price ?? 0,
-        fuel_cost: order.fuel_cost ?? 0,
-        wear_cost: order.wear_cost ?? 0,
-        operation_cost: order.operation_cost ?? 0,
-        tax_cost: order.tax_cost ?? 0,
-        vat_cost: order.vat_cost ?? 0,
-        commission: order.commission ?? 0,
         verification_code: Math.floor(100000 + Math.random() * 900000).toString(),
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
 
-      // Exact allowed columns in public.tasks
+      // Exact allowed columns in public.tasks (Assistant task management only)
       const allowedColumns = [
-        'id', 'customer_id', 'partner_id', 'assistant_id', 'status',
-        'task_description', 'pickup_address', 'delivery_address', 'pickup_lat', 'pickup_lng',
-        'delivery_lat', 'delivery_lng', 'total_price', 'verification_code',
-        'created_at', 'updated_at', 'service_type', 'distance_km', 'estimated_minutes',
-        'courier_net', 'base_price', 'fuel_cost', 'wear_cost', 'operation_cost',
-        'tax_cost', 'vat_cost', 'commission', 'customer_price',
-        'street', 'district', 'city', 'province', 'postal_code', 'place_id', 'latitude', 'longitude', 'accuracy'
+        'id', 'order_id', 'customer_id', 'partner_id', 'assistant_id', 'assistant_name', 'assistant_phone',
+        'status', 'task_description', 'verification_code', 'created_at', 'updated_at',
+        'service_type', 'distance_km', 'estimated_minutes', 'courier_net',
+        'accepted_at', 'started_at', 'completed_at', 'cancelled_at', 'reservation_until'
       ];
 
       const payload: Record<string, any> = {};
@@ -681,18 +655,23 @@ export class LiveDispatchService {
         }
       }
 
-      // 1. Update order status and assistant_id in Supabase
+      // 1. Update task status and assistant_id in tasks table (orders table remains untouched on accept)
       if (isSupabaseConfigured && supabase) {
         try {
           if (isUUID(orderId)) {
             const validAssistantId = isUUID(assistantId) ? assistantId : toUUID(assistantId);
+            const nowIso = new Date().toISOString();
+
+            // Update tasks table only
             await supabase
-              .from('orders')
+              .from('tasks')
               .update({
                 assistant_id: validAssistantId,
-                status: 'accepted'
+                status: 'assigned',
+                accepted_at: nowIso,
+                updated_at: nowIso
               })
-              .eq('id', orderId);
+              .or(`id.eq.${orderId},order_id.eq.${orderId}`);
 
             if (isUUID(offerId)) {
               await supabase
