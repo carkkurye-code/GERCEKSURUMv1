@@ -12,22 +12,74 @@ const checkMicPermission = async (): Promise<'granted' | 'denied' | 'prompt'> =>
   return 'prompt';
 };
 
+// Global singleton to guarantee only ONE SpeechRecognition instance exists in UĞRA Platform
+let globalRecognitionInstance: any = null;
+
 export function useVoiceInput(onTranscript: (text: string) => void) {
   const [isListening, setIsListening] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
+
   const initialTextRef = useRef<string>('');
+  const onTranscriptRef = useRef(onTranscript);
+  const isListeningRef = useRef(isListening);
+
+  useEffect(() => {
+    onTranscriptRef.current = onTranscript;
+  }, [onTranscript]);
+
+  useEffect(() => {
+    isListeningRef.current = isListening;
+  }, [isListening]);
 
   const isSupported =
     typeof window !== 'undefined' &&
     ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
 
-  const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
+  const getOrCreateRecognition = useCallback(() => {
+    if (globalRecognitionInstance) {
+      return globalRecognitionInstance;
+    }
+
+    if (!isSupported) return null;
+
+    try {
+      const SpeechRecognitionClass =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+      const recognition = new SpeechRecognitionClass();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'tr-TR';
+
+      console.log('Recognition Created');
+
+      globalRecognitionInstance = recognition;
+      return recognition;
+    } catch (e) {
+      return null;
+    }
+  }, [isSupported]);
+
+  const destroyRecognition = useCallback(() => {
+    if (globalRecognitionInstance) {
       try {
-        recognitionRef.current.stop();
+        globalRecognitionInstance.onresult = null;
+        globalRecognitionInstance.onerror = null;
+        globalRecognitionInstance.onstart = null;
+        globalRecognitionInstance.onend = null;
+        globalRecognitionInstance.stop();
       } catch (e) {}
-      recognitionRef.current = null;
+      globalRecognitionInstance = null;
+      console.log('Recognition Destroyed');
+    }
+    setIsListening(false);
+  }, []);
+
+  const stopListening = useCallback(() => {
+    if (globalRecognitionInstance) {
+      try {
+        globalRecognitionInstance.stop();
+      } catch (e) {}
     }
     setIsListening(false);
   }, []);
@@ -51,7 +103,10 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       return;
     }
 
-    stopListening();
+    // Rule 3: If already listening, DO NOT start again
+    if (isListeningRef.current) {
+      return;
+    }
 
     const permState = await checkMicPermission();
     if (permState === 'denied') {
@@ -60,105 +115,110 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       return;
     }
 
+    const recognition = getOrCreateRecognition();
+    if (!recognition) {
+      setErrorMessage('Sesli giriş başlatılamadı.');
+      return;
+    }
+
+    initialTextRef.current = currentText.trim();
+
+    // Attach listeners
+    recognition.onstart = () => {
+      console.log('Recognition Started');
+      setIsListening(true);
+      setErrorMessage(null);
+    };
+
+    recognition.onresult = (event: any) => {
+      let finalText = '';
+      let interimText = '';
+
+      for (let i = 0; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = result[0]?.transcript || '';
+        if (result.isFinal) {
+          finalText += transcript + ' ';
+        } else {
+          interimText += transcript;
+        }
+      }
+
+      const currentRecognized = (finalText + interimText).trim();
+
+      const combined = initialTextRef.current
+        ? `${initialTextRef.current} ${currentRecognized}`.trim()
+        : currentRecognized;
+
+      if (onTranscriptRef.current) {
+        onTranscriptRef.current(combined);
+      }
+    };
+
+    recognition.onerror = (event: any) => {
+      const errorType = event?.error || 'unknown';
+      console.error('Speech recognition error:', errorType);
+
+      let msg = 'Ses algılama hatası oluştu.';
+      switch (errorType) {
+        case 'not-allowed':
+        case 'permission-denied':
+          msg = 'Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin verin.';
+          break;
+        case 'no-speech':
+          msg = 'Ses algılanamadı.';
+          break;
+        case 'audio-capture':
+          msg = 'Mikrofon bulunamadı veya erişilemiyor.';
+          break;
+        case 'network':
+          msg = 'Ağ bağlantısı hatası.';
+          break;
+        case 'aborted':
+          msg = 'Sesli kayıt durduruldu.';
+          break;
+        case 'service-not-allowed':
+          msg = 'Ses tanıma servisine izin verilmiyor.';
+          break;
+        default:
+          msg = 'Ses algılama hatası oluştu.';
+      }
+      setErrorMessage(msg);
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      console.log('Recognition Ended');
+      setIsListening(false);
+    };
+
     try {
-      const SpeechRecognitionClass =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-      const recognition = new SpeechRecognitionClass();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = 'tr-TR';
-
-      initialTextRef.current = currentText.trim();
-
-      recognition.onstart = () => {
-        setIsListening(true);
-        setErrorMessage(null);
-      };
-
-      recognition.onresult = (event: any) => {
-        let finalText = '';
-        let interimText = '';
-
-        for (let i = 0; i < event.results.length; i++) {
-          const result = event.results[i];
-          const transcript = result[0]?.transcript || '';
-          if (result.isFinal) {
-            finalText += transcript + ' ';
-          } else {
-            interimText += transcript;
-          }
-        }
-
-        const currentRecognized = (finalText + interimText).trim();
-
-        const combined = initialTextRef.current
-          ? `${initialTextRef.current} ${currentRecognized}`.trim()
-          : currentRecognized;
-
-        onTranscript(combined);
-      };
-
-      recognition.onerror = (event: any) => {
-        const errorType = event?.error || 'unknown';
-        console.error('Speech recognition error:', errorType);
-
-        let msg = 'Ses algılama hatası oluştu.';
-        switch (errorType) {
-          case 'not-allowed':
-          case 'permission-denied':
-            msg = 'Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin verin.';
-            break;
-          case 'no-speech':
-            msg = 'Ses algılanamadı.';
-            break;
-          case 'audio-capture':
-            msg = 'Mikrofon bulunamadı veya erişilemiyor.';
-            break;
-          case 'network':
-            msg = 'Ağ bağlantısı hatası.';
-            break;
-          case 'aborted':
-            msg = 'Sesli kayıt durduruldu.';
-            break;
-          case 'service-not-allowed':
-            msg = 'Ses tanıma servisine izin verilmiyor.';
-            break;
-          default:
-            msg = 'Ses algılama hatası oluştu.';
-        }
-        setErrorMessage(msg);
-        stopListening();
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-        recognitionRef.current = null;
-      };
-
-      recognitionRef.current = recognition;
       recognition.start();
     } catch (err: any) {
       const errorMsg = typeof err === 'string' ? err : (err?.message || 'unknown');
-      console.error('Failed to start speech recognition:', errorMsg);
-      setErrorMessage('Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin verin.');
-      setIsListening(false);
+      if (errorMsg.includes('already started')) {
+        setIsListening(true);
+      } else {
+        console.error('Failed to start speech recognition:', errorMsg);
+        setErrorMessage('Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin verin.');
+        setIsListening(false);
+      }
     }
-  }, [isSupported, stopListening, onTranscript]);
+  }, [isSupported, getOrCreateRecognition]);
 
   const toggleListening = useCallback((currentText: string = '') => {
-    if (isListening) {
+    if (isListeningRef.current) {
       stopListening();
     } else {
       startListening(currentText);
     }
-  }, [isListening, startListening, stopListening]);
+  }, [stopListening, startListening]);
 
   useEffect(() => {
     return () => {
-      stopListening();
+      destroyRecognition();
     };
-  }, [stopListening]);
+  }, [destroyRecognition]);
 
   return {
     isListening,
