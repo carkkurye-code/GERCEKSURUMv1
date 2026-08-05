@@ -4,6 +4,8 @@ import { Route, Switch, Router as WouterRouter } from 'wouter';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { Home } from '@/pages/Home';
 import { TasimaKosullari } from '@/pages/TasimaKosullari';
+import { PrivacyPolicy } from '@/pages/PrivacyPolicy';
+import { TermsOfService } from '@/pages/TermsOfService';
 import { AsistanPage } from '@/pages/AsistanPage';
 import { TaskDetailPage } from '@/pages/TaskDetailPage';
 import { PartnerDashboard } from '@/pages/PartnerDashboard';
@@ -42,6 +44,8 @@ function Router() {
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/tasima-kosullari" component={TasimaKosullari} />
+      <Route path="/privacy" component={PrivacyPolicy} />
+      <Route path="/terms" component={TermsOfService} />
       <Route path="/asistan" component={AsistanPage} />
       <Route path="/assistant/task/:id" component={TaskDetailPage} />
       <Route path="/asistan/task/:id" component={TaskDetailPage} />

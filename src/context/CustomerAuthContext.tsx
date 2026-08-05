@@ -173,10 +173,21 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async function initAuth() {
       if (isSupabaseConfigured && supabaseCustomer) {
         try {
+          // Check if arriving from OAuth redirect with token or code
+          const hash = typeof window !== 'undefined' ? window.location.hash : '';
+          const search = typeof window !== 'undefined' ? window.location.search : '';
+          const hasOAuthParams = hash.includes('access_token=') || hash.includes('error=') || search.includes('code=');
+
           const { data: { session } } = await supabaseCustomer.auth.getSession();
           if (session?.user && mounted) {
             setUser(session.user);
             await fetchUserProfile(session.user);
+          }
+
+          // Clean up OAuth tokens / code from URL bar for direct seamless look
+          if (hasOAuthParams && typeof window !== 'undefined' && window.history?.replaceState) {
+            const cleanUrl = window.location.pathname + window.location.search.replace(/(\?|&)code=[^&]*/, '').replace(/^&/, '?');
+            window.history.replaceState({}, document.title, cleanUrl || '/');
           }
         } catch (err: any) {
           console.error('Customer Auth initialization error:', err);
@@ -184,7 +195,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
           if (mounted) setLoading(false);
         }
 
-        const { data: authListener } = supabaseCustomer.auth.onAuthStateChange(async (_event: string | null, session: any) => {
+        const { data: authListener } = supabaseCustomer.auth.onAuthStateChange(async (event: string | null, session: any) => {
           if (!mounted) return;
           const currentUser = session?.user || null;
           setUser(currentUser);
@@ -195,6 +206,13 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
             setRole('customer');
           }
           setLoading(false);
+
+          // Clean up address bar when signed in via OAuth callback
+          if (event === 'SIGNED_IN' && typeof window !== 'undefined' && window.history?.replaceState) {
+            if (window.location.hash.includes('access_token') || window.location.search.includes('code=')) {
+              window.history.replaceState({}, document.title, window.location.pathname);
+            }
+          }
         });
 
         return () => {
@@ -341,7 +359,9 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return { success: false, error: errorMsg };
       }
 
-      const redirectOrigin = `${window.location.origin}${window.location.pathname}`;
+      const redirectOrigin = typeof window !== 'undefined' 
+        ? `${window.location.origin}${window.location.pathname}`
+        : '';
 
       const { data, error: oauthErr } = await supabaseCustomer.auth.signInWithOAuth({
         provider: 'google',
@@ -349,7 +369,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
           redirectTo: redirectOrigin,
           queryParams: {
             access_type: 'offline',
-            prompt: 'consent',
+            prompt: 'select_account',
           },
         },
       });
@@ -362,7 +382,10 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
 
       if (data?.url) {
-        window.location.href = data.url;
+        // Direct browser navigation to Google OAuth authentication endpoint
+        if (typeof window !== 'undefined') {
+          window.location.assign(data.url);
+        }
         return { success: true };
       }
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Header } from '@/components/Header';
 import { Footer } from '@/components/Footer';
 import { motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, ShieldAlert, Cpu, Scale, Ban, AlertTriangle } from 'lucide-react';
 import { useLocation } from 'wouter';
 
 export function TasimaKosullari() {
@@ -19,123 +19,64 @@ export function TasimaKosullari() {
   const sections = [
     {
       id: "1",
-      title: "1. Hizmet Tanımı",
+      title: "1. Yazılım Altyapısı Şartları ve Hizmet Niteliği",
       paragraphs: [
-        "UĞRA, kullanıcıların günlük ihtiyaçlarını hızlı ve güvenilir şekilde karşılamalarına yardımcı olan kişisel zaman asistanı hizmetidir.",
-        "UĞRA; mağazalardan ürün temini, evrak teslimi, paket gönderimi ve uygulama içerisinde sunulan diğer hizmetlerde müşteri ile asistan arasında güvenli bir hizmet süreci oluşturur."
+        "UĞRA Teknoloji A.Ş. (\"UĞRA\"), bağımsız partner mağazalara mağaza paneli ve bağımsız asistanlara asistan paneli kiralayan bir yazılım teknolojisi sağlayıcısıdır.",
+        "UĞRA kesinlikle kurye şirketi, taşıyıcı, nakliyeci, teslimat firması, satıcı veya hizmet sağlayıcı DEĞİLDİR. Platform yalnızca bağımsız tarafların dijital ortamda ilan ve talep paylaşmasını sağlayan yazılım altyapısını sunar."
       ]
     },
     {
       id: "2",
-      title: "2. Sipariş Süreci",
+      title: "2. Talep ve Teslimat Süreçlerinin Taraf Bağımsızlığı",
       paragraphs: [
-        "Sipariş oluşturulduktan sonra en uygun UĞRA Asistanı görevlendirilir.",
-        "Asistan, sipariş detaylarına uygun olarak işlemi gerçekleştirir ve ürünü belirtilen teslimat adresine ulaştırır.",
-        "Sipariş süreci boyunca gerektiğinde müşteriyle telefon veya WhatsApp üzerinden iletişime geçilebilir."
+        "Müşteriler tarafından yayınlanan talepler (\"Hazır Olanı Al\" / \"Hazır Olanı Bırak\") ve Mağaza Siparişleri tamamen bağımsız asistanlar ve mağazalar tarafından yürütülür.",
+        "UĞRA teslimat operasyonlarının, taşıma sürelerinin, rota tercihlerinin veya saha eylemlerinin tarafı, yönlendiricisi veya garantörü değildir. Tüm iletişim ve anlaşma doğrudan taraflar arasında gerçekleşir."
       ]
     },
     {
       id: "3",
-      title: "3. Teslimat",
-      paragraphs: [
-        "Teslimat sırasında müşterinin belirtilen adreste bulunması ve iletişim bilgilerinin doğru olması gerekmektedir.",
-        "Yanlış adres, eksik iletişim bilgisi veya müşteriye ulaşılamaması nedeniyle oluşabilecek gecikmelerden UĞRA sorumlu değildir."
-      ]
+      title: "3. Yasaklı Ürün ve Maddeler",
+      intro: "Platform yazılımı üzerinden aşağıdaki içerik, ürün ve eşyaların talebe konu edilmesi kesinlikle yasaktır:",
+      items: [
+        "Türk Ceza Kanunu ve ilgili mevzuata aykırı tüm yasa dışı maddeler",
+        "Ateşli silahlar, mühimmat, bıçak ve patlayıcı düzenekler",
+        "Uyuşturucu, uyarıcı maddeler ve reçetesiz satışı yasak ilaçlar",
+        "Yanıcı, parlayıcı, zehirli ve tehlikeli kimyasal maddeler",
+        "Canlı hayvanlar ve insan organ/doku örnekleri",
+        "Mevzuat uyarınca nakli ve satışı özel izne tabi diğer unsurlar"
+      ],
+      outro: "Yasaklı madde talebinde bulunan veya taşıyan tarafların panel abonelikleri derhal ve tek taraflı olarak iptal edilir, gerekli hallerde adli mercilere bildirim yapılır."
     },
     {
       id: "4",
-      title: "4. Yasaklı Ürünler",
-      intro: "Aşağıdaki ürünlerin taşınması veya temin edilmesi kabul edilmez:",
-      items: [
-        "Kanunlara aykırı ürünler",
-        "Silah ve mühimmat",
-        "Uyuşturucu veya yasa dışı maddeler",
-        "Patlayıcı ve yanıcı tehlikeli maddeler",
-        "Canlı hayvanlar",
-        "Taşınması yasal olarak yasaklanan diğer ürünler"
-      ],
-      outro: "UĞRA gerekli gördüğü durumlarda herhangi bir siparişi gerekçe göstermeksizin reddetme hakkını saklı tutar."
+      title: "4. Ücretlendirme, Komisyonsuzluk ve Ödeme Beyanı",
+      paragraphs: [
+        "UĞRA müşterilerden hiçbir ad altında taşıma veya hizmet ücreti almaz.",
+        "Müşterinin teklif ettiği hizmet bedeli %100 oranında görevi üstlenen bağımsız asistana veya anlaşmalı mağazaya aittir. UĞRA taşıma veya teslimat işlemlerinden komisyon veya pay almaz.",
+        "Ödemeler tamamen taraflar arasında doğrudan (nakit veya havale/EFT) gerçekleştirilir. UĞRA ödeme almaz ve ödeme aracılığı yapmaz."
+      ]
     },
     {
       id: "5",
-      title: "5. Ücretlendirme",
-      intro: "Sipariş ücreti;",
-      items: [
-        "Seçilen hizmet",
-        "Teslimat bölgesi",
-        "Sipariş içeriği",
-        "Mesafe",
-        "Operasyon koşulları"
-      ],
-      itemSuffix: "gibi kriterlere göre belirlenebilir.",
-      outro: "Ücret bilgisi sipariş oluşturulmadan önce kullanıcıya gösterilir."
+      title: "5. Eksiksiz Sorumluluk Sınırlandırması",
+      paragraphs: [
+        "UĞRA Teknoloji A.Ş.; taşınan ürünlerin kırılması, kaybolması, çalınması, bozulması, gecikmesi veya hasar görmesinden hiçbir hukuki veya maddi sorumluluk kabul etmez.",
+        "Ürün ayıpları, teslimat gecikmeleri, hatalı adres bildirimleri ve taraflar arasında doğabilecek uyuşmazlıklar doğrudan ve münhasıran ilgili Müşteri, Mağaza ve Asistanın sorumluluğundadır."
+      ]
     },
     {
       id: "6",
-      title: "6. İptal Politikası",
+      title: "6. Uygulanacak Hukuk",
       paragraphs: [
-        "Sipariş, asistan görevlendirılmeden önce iptal edilebilir.",
-        "Asistan görevlendirildikten veya ürün satın alındıktan sonra oluşabilecek masraflar sipariş durumuna göre kullanıcıya yansıtılabilir."
-      ]
-    },
-    {
-      id: "7",
-      title: "7. Müşteri Sorumlulukları",
-      intro: "Müşteri;",
-      items: [
-        "Doğru adres bilgisi vermek",
-        "Doğru telefon numarası paylaşmak",
-        "Teslimat sırasında ulaşılabilir olmak",
-        "Sipariş bilgilerinin doğruluğunu sağlamak"
-      ],
-      itemSuffix: "ile yükümlüdür.",
-      outro: "Yanıltıcı bilgi verilmesi durumunda UĞRA hizmet vermeyi reddedebilir."
-    },
-    {
-      id: "8",
-      title: "8. Güvenlik ve Kötüye Kullanım",
-      paragraphs: [
-        "Sistemi kötüye kullandığı tespit edilen kullanıcıların sipariş oluşturma hakkı geçici veya kalıcı olarak sınırlandırılabilir.",
-        "Fake siparişler, kasıtlı yanlış adres bildirimleri veya hizmeti kötüye kullanmaya yönelik davranışlar gerekli görülmesi halinde engellenebilir."
-      ]
-    },
-    {
-      id: "9",
-      title: "9. Sorumluluk",
-      paragraphs: [
-        "UĞRA, hizmet sürecinin güvenli şekilde tamamlanması için gerekli özeni gösterir.",
-        "Bununla birlikte doğal afet, trafik, hava koşulları, teknik arızalar veya kontrol dışındaki mücbir sebepler nedeniyle oluşabilecek gecikmelerden sorumlu tutulamaz."
-      ]
-    },
-    {
-      id: "10",
-      title: "10. Gizlilik",
-      paragraphs: [
-        "Kullanıcı bilgileri yürürlükteki kişisel verilerin korunmasına ilişkin mevzuata uygun şekilde işlenir.",
-        "Bilgiler yalnızca hizmetin yerine getirilebilmesi amacıyla kullanılmaktadır."
-      ]
-    },
-    {
-      id: "11",
-      title: "11. Değişiklik Hakkı",
-      paragraphs: [
-        "UĞRA, hizmet kalitesini artırmak ve yasal gerekliliklere uyum sağlamak amacıyla bu Hizmet Koşulları üzerinde değişiklik yapma hakkını saklı tutar.",
-        "Güncel metin her zaman uygulama üzerinden yayınlanır."
-      ]
-    },
-    {
-      id: "12",
-      title: "12. İletişim",
-      paragraphs: [
-        "Hizmet Koşulları ile ilgili sorularınız veya destek talepleriniz için uygulama içerisindeki iletişim kanallarını kullanabilirsiniz."
+        "İşbu Kullanım Şartları Türkiye Cumhuriyeti kanunlarına tabidir. Doğabilecek uyuşmazlıklarda İstanbul (Çağlayan) Mahkemeleri ve İcra Daireleri yetkilidir."
       ]
     }
   ];
 
   return (
-    <div className="min-h-screen w-full bg-transparent selection:bg-white/10 selection:text-white font-sans relative overflow-hidden">
+    <div className="min-h-screen w-full bg-[#0B0B0C] text-[#E4E4E7] font-sans relative overflow-hidden selection:bg-white/10 selection:text-white">
       {/* Background glow decorations */}
-      <div className="absolute top-40 left-10 w-96 h-96 bg-white/5 blur-[100px] rounded-full pointer-events-none" />
+      <div className="absolute top-40 left-10 w-96 h-96 bg-orange-500/5 blur-[100px] rounded-full pointer-events-none" />
       <div className="absolute bottom-40 right-10 w-96 h-96 bg-white/5 blur-[100px] rounded-full pointer-events-none" />
 
       <Header />
@@ -146,15 +87,20 @@ export function TasimaKosullari() {
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.6 }}
-          className="mb-12 flex items-start justify-between gap-4"
+          className="mb-12 flex items-start justify-between gap-4 border-b border-white/10 pb-8"
         >
           <div>
-            <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-white mb-4">
-              Hizmet Koşulları
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-orange-400 font-medium mb-3">
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Yazılım Altyapısı Şartları</span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-white mb-3">
+              Dijital Altyapı ve Taşıma Koşulları
             </h1>
-            <p className="text-[#BDBDBD] leading-relaxed max-w-2xl text-base md:text-lg font-light">
-              UĞRA kişisel zaman asistanı hizmet kullanım şartları ve kuralları.
+            <p className="text-zinc-400 leading-relaxed max-w-2xl text-sm sm:text-base font-light">
+              UĞRA Teknoloji A.Ş. yazılım platformu üzerinden paylaşılan talep ve teslimat süreçlerine ilişkin taraf sorumluluk sınırları.
             </p>
+            <p className="text-xs text-zinc-500 mt-2">Son Güncelleme: 1 Ocak 2026</p>
           </div>
 
           <button
@@ -162,7 +108,7 @@ export function TasimaKosullari() {
             onClick={handleBack}
             aria-label="Kapat"
             title="Kapat"
-            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-muted-foreground hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 mt-1"
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0 mt-1"
           >
             <X className="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
@@ -177,7 +123,7 @@ export function TasimaKosullari() {
                 initial={{ opacity: 0, y: 15 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5, delay: idx * 0.04 }}
-                className="glass-panel rounded-3xl p-6 md:p-8 border border-white/5 bg-white/[0.01]"
+                className="rounded-2xl p-6 md:p-8 border border-white/10 bg-[#121215]"
               >
                 <div className="mb-4">
                   <h2 className="text-xl font-bold text-white tracking-tight">
@@ -188,7 +134,7 @@ export function TasimaKosullari() {
                 {section.paragraphs && (
                   <div className="space-y-3">
                     {section.paragraphs.map((p, pIdx) => (
-                      <p key={pIdx} className="text-[#BDBDBD] text-sm md:text-base leading-relaxed">
+                      <p key={pIdx} className="text-zinc-300 text-sm md:text-base leading-relaxed">
                         {p}
                       </p>
                     ))}
@@ -196,7 +142,7 @@ export function TasimaKosullari() {
                 )}
 
                 {section.intro && (
-                  <p className="text-[#BDBDBD] text-sm md:text-base leading-relaxed mb-3">
+                  <p className="text-zinc-300 text-sm md:text-base leading-relaxed mb-3">
                     {section.intro}
                   </p>
                 )}
@@ -204,22 +150,16 @@ export function TasimaKosullari() {
                 {section.items && (
                   <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mb-3">
                     {section.items.map((item, itemIdx) => (
-                      <li key={itemIdx} className="flex items-center gap-2.5 text-sm text-[#BDBDBD] bg-white/[0.01] border border-white/5 rounded-xl p-3">
-                        <span className="w-1.5 h-1.5 rounded-full bg-white/40 shrink-0" />
+                      <li key={itemIdx} className="flex items-center gap-2.5 text-sm text-zinc-300 bg-black/40 border border-white/5 rounded-xl p-3">
+                        <span className="w-1.5 h-1.5 rounded-full bg-orange-400 shrink-0" />
                         <span>{item}</span>
                       </li>
                     ))}
                   </ul>
                 )}
 
-                {section.itemSuffix && (
-                  <p className="text-[#BDBDBD] text-sm md:text-base leading-relaxed mb-3">
-                    {section.itemSuffix}
-                  </p>
-                )}
-
                 {section.outro && (
-                  <p className="text-[#BDBDBD] text-sm md:text-base leading-relaxed mt-3 pt-3 border-t border-white/5 font-medium text-white/90">
+                  <p className="text-zinc-400 text-xs md:text-sm leading-relaxed mt-3 pt-3 border-t border-white/5 font-medium">
                     {section.outro}
                   </p>
                 )}
