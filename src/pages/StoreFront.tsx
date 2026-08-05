@@ -19,6 +19,7 @@ import { LiveDispatchService } from '@/lib/dispatchService';
 import { getAccurateLocationAndAddress, StructuredAddress } from '@/services/gpsLocationService';
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
+import { MapPinPickerModal } from '@/components/MapPinPickerModal';
 
 export interface CartItem {
   product: Product;
@@ -357,6 +358,13 @@ export function StoreFront() {
   const [gpsLocation, setGpsLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [isLocating, setIsLocating] = useState(false);
   const [locationStatusMsg, setLocationStatusMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [isMapPinModalOpen, setIsMapPinModalOpen] = useState(false);
+
+  const handleMapPinConfirm = (address: StructuredAddress) => {
+    setGpsLocation({ lat: address.latitude, lng: address.longitude });
+    setCustAddress(address.formatted_address);
+    setLocationStatusMsg({ type: 'success', text: 'Harita pini adrese yansıtıldı.' });
+  };
   const [orderNote, setOrderNote] = useState('');
   const [paymentType, setPaymentType] = useState<'kapida_nakit' | 'kapida_kart'>('kapida_kart');
   const [orderSubmitting, setOrderSubmitting] = useState(false);
@@ -1323,24 +1331,34 @@ export function StoreFront() {
                         required
                       />
 
-                      <button
-                        type="button"
-                        onClick={handleGetLocation}
-                        disabled={isLocating}
-                        className="w-full py-2 px-3 bg-[#1A1A1E] hover:bg-[#242428] text-white text-xs font-bold rounded-xl border border-[#242428] hover:border-white/20 transition-all cursor-pointer flex items-center justify-center gap-2 shadow-sm"
-                      >
-                        {isLocating ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-                            <span>Konum Alınıyor...</span>
-                          </>
-                        ) : (
-                          <>
-                            <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>📍 Konumumu Kullan</span>
-                          </>
-                        )}
-                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={handleGetLocation}
+                          disabled={isLocating}
+                          className="py-2 px-3 bg-[#1A1A1E] hover:bg-[#242428] text-white text-xs font-bold rounded-xl border border-[#242428] hover:border-white/20 transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                        >
+                          {isLocating ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                              <span>Alınıyor...</span>
+                            </>
+                          ) : (
+                            <>
+                              <MapPin className="w-3.5 h-3.5 text-white" />
+                              <span>Mevcut Konum</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsMapPinModalOpen(true)}
+                          className="py-2 px-3 bg-[#1A1A1E] hover:bg-[#242428] text-white text-xs font-bold rounded-xl border border-[#242428] hover:border-white/20 transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+                        >
+                          <MapPin className="w-3.5 h-3.5 text-zinc-300" />
+                          <span>Harita Pini</span>
+                        </button>
+                      </div>
 
                       {locationStatusMsg && (
                         <div
@@ -1718,6 +1736,15 @@ export function StoreFront() {
         isOpen={isAuthModalOpen}
         onClose={handleAuthClose}
         onSuccess={handleAuthSuccess}
+      />
+
+      {/* Map Pin Picker Modal */}
+      <MapPinPickerModal
+        isOpen={isMapPinModalOpen}
+        onClose={() => setIsMapPinModalOpen(false)}
+        onConfirm={handleMapPinConfirm}
+        initialLat={gpsLocation?.lat}
+        initialLng={gpsLocation?.lng}
       />
     </div>
   );

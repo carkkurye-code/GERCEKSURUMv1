@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { ArrowRight, X, Navigation, ChevronLeft, Check, Loader2, Zap, Clock } from 'lucide-react';
+import { ArrowRight, X, Navigation, ChevronLeft, Check, Loader2, Zap, Clock, Mic, MapPin } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogClose } from '@/components/ui/dialog';
 import { InteractiveCard } from '@/components/ui/InteractiveCard';
 import { useToast } from '@/hooks/use-toast';
@@ -8,6 +8,8 @@ import { getAccurateLocationAndAddress, StructuredAddress } from '@/services/gps
 import { SUPPORTED_DISTRICTS, isDistrictSupported, extractZoneFromAddress, validateServiceArea } from '@/lib/locationUtils';
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
+import { MapPinPickerModal } from '@/components/MapPinPickerModal';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
 
 export { SUPPORTED_DISTRICTS, isDistrictSupported, extractZoneFromAddress, validateServiceArea };
 
@@ -60,6 +62,26 @@ export function SelectionModal({
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string>('');
   const [structuredGpsAddress, setStructuredGpsAddress] = useState<StructuredAddress | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+
+  // Voice Input Hook
+  const { isListening, isSupported: isVoiceSupported, errorMessage: voiceErrorMessage, toggleListening } = useVoiceInput((text) => {
+    setTaskDescription(text);
+  });
+
+  // Map Pin Picker State
+  const [isMapPinModalOpen, setIsMapPinModalOpen] = useState(false);
+  const [activeLocationTarget, setActiveLocationTarget] = useState<'user' | 'pickup' | 'dropoff'>('user');
+
+  const handleMapPinConfirm = (address: StructuredAddress) => {
+    setStructuredGpsAddress(address);
+    if (activeLocationTarget === 'pickup') {
+      setPickupLocation(address.formatted_address);
+    } else if (activeLocationTarget === 'dropoff') {
+      setDropoffLocation(address.formatted_address);
+    } else {
+      setUserLocation(address.formatted_address);
+    }
+  };
 
   const activePickupAddr = serviceType === 'al' ? pickupLocation : userLocation;
   const activeDropoffAddr = serviceType === 'al' ? userLocation : dropoffLocation;
@@ -501,12 +523,34 @@ export function SelectionModal({
                     <label className="block text-xs font-semibold text-zinc-200 mb-1.5">
                       Bize ne yapmamızı istediğini anlat.
                     </label>
-                    <textarea
-                      rows={3}
-                      value={taskDescription}
-                      onChange={(e) => setTaskDescription(e.target.value)}
-                      className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl p-3.5 text-xs text-white resize-none outline-none transition-all duration-200"
-                    />
+                    <div className="relative">
+                      <textarea
+                        rows={3}
+                        value={taskDescription}
+                        onChange={(e) => setTaskDescription(e.target.value)}
+                        placeholder="Ne yapılmasını istediğinizi yazın veya sesli olarak anlatın..."
+                        className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl p-3.5 pr-10 text-xs text-white resize-none outline-none transition-all duration-200"
+                      />
+                      {isVoiceSupported && (
+                        <button
+                          type="button"
+                          onClick={() => toggleListening(taskDescription)}
+                          className={`absolute right-2.5 top-2.5 p-1.5 rounded-lg border transition-all cursor-pointer ${
+                            isListening
+                              ? 'bg-white/25 border-white text-white'
+                              : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'
+                          }`}
+                          title={isListening ? 'Kayıt Durdur' : 'Sesle Anlat'}
+                        >
+                          <Mic className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {voiceErrorMessage && (
+                      <p className="mt-1 text-[11px] text-zinc-400 text-left">
+                        {voiceErrorMessage}
+                      </p>
+                    )}
                   </div>
 
                   {/* Field 1.5: Müşteri Telefonu */}
@@ -543,12 +587,26 @@ export function SelectionModal({
                         <label className="block text-xs font-semibold text-zinc-200 mb-1.5">
                           Alınacak Adres
                         </label>
-                        <input
-                          type="text"
-                          value={pickupLocation}
-                          onChange={(e) => setPickupLocation(e.target.value)}
-                          className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none transition-all duration-200"
-                        />
+                        <div className="relative flex items-center">
+                          <input
+                            type="text"
+                            value={pickupLocation}
+                            onChange={(e) => setPickupLocation(e.target.value)}
+                            placeholder="Alınacak adres veya mekan..."
+                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-28 text-xs text-white outline-none transition-all duration-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveLocationTarget('pickup');
+                              setIsMapPinModalOpen(true);
+                            }}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-white/5 hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-white/10"
+                          >
+                            <MapPin className="w-3 h-3 text-zinc-300" />
+                            <span>Harita Pini</span>
+                          </button>
+                        </div>
                         <p className="mt-1 text-[11px] text-zinc-400">
                           Adres veya konum linki girebilirsiniz.
                         </p>
@@ -564,17 +622,30 @@ export function SelectionModal({
                             type="text"
                             value={userLocation}
                             onChange={(e) => setUserLocation(e.target.value)}
-                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-32 text-xs text-white outline-none transition-all duration-200"
+                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-52 text-xs text-white outline-none transition-all duration-200"
                           />
-                          <button
-                            type="button"
-                            onClick={handleGPSDetect}
-                            disabled={isLocatingGPS}
-                            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:text-white bg-white/5 hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Navigation className={`w-3 h-3 ${isLocatingGPS ? 'animate-spin' : ''}`} />
-                            <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
-                          </button>
+                          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={handleGPSDetect}
+                              disabled={isLocatingGPS}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-white bg-white/5 hover:bg-white/10 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Navigation className={`w-3 h-3 ${isLocatingGPS ? 'animate-spin' : ''}`} />
+                              <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveLocationTarget('user');
+                                setIsMapPinModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-white/5 hover:bg-white/10 px-2 py-1 rounded-lg transition-colors cursor-pointer border border-white/10"
+                            >
+                              <MapPin className="w-3 h-3 text-zinc-300" />
+                              <span>Harita Pini</span>
+                            </button>
+                          </div>
                         </div>
                         {gpsStatusMsg && (
                           <p className="mt-1 text-[11px] text-amber-400 font-medium animate-pulse flex items-center gap-1">
@@ -599,17 +670,30 @@ export function SelectionModal({
                             type="text"
                             value={userLocation}
                             onChange={(e) => setUserLocation(e.target.value)}
-                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-32 text-xs text-white outline-none transition-all duration-200"
+                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-52 text-xs text-white outline-none transition-all duration-200"
                           />
-                          <button
-                            type="button"
-                            onClick={handleGPSDetect}
-                            disabled={isLocatingGPS}
-                            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:text-white bg-white/5 hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Navigation className={`w-3 h-3 ${isLocatingGPS ? 'animate-spin' : ''}`} />
-                            <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
-                          </button>
+                          <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={handleGPSDetect}
+                              disabled={isLocatingGPS}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-white bg-white/5 hover:bg-white/10 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Navigation className={`w-3 h-3 ${isLocatingGPS ? 'animate-spin' : ''}`} />
+                              <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveLocationTarget('user');
+                                setIsMapPinModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-white/5 hover:bg-white/10 px-2 py-1 rounded-lg transition-colors cursor-pointer border border-white/10"
+                            >
+                              <MapPin className="w-3 h-3 text-zinc-300" />
+                              <span>Harita Pini</span>
+                            </button>
+                          </div>
                         </div>
                         {gpsStatusMsg && (
                           <p className="mt-1 text-[11px] text-amber-400 font-medium animate-pulse flex items-center gap-1">
@@ -624,12 +708,26 @@ export function SelectionModal({
                         <label className="block text-xs font-semibold text-zinc-200 mb-1.5">
                           Bırakılacak Adres
                         </label>
-                        <input
-                          type="text"
-                          value={dropoffLocation}
-                          onChange={(e) => setDropoffLocation(e.target.value)}
-                          className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 text-xs text-white outline-none transition-all duration-200"
-                        />
+                        <div className="relative flex items-center">
+                          <input
+                            type="text"
+                            value={dropoffLocation}
+                            onChange={(e) => setDropoffLocation(e.target.value)}
+                            placeholder="Bırakılacak adres..."
+                            className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl px-3.5 py-2.5 pr-28 text-xs text-white outline-none transition-all duration-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveLocationTarget('dropoff');
+                              setIsMapPinModalOpen(true);
+                            }}
+                            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-300 hover:text-white bg-white/5 hover:bg-white/10 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-white/10"
+                          >
+                            <MapPin className="w-3 h-3 text-zinc-300" />
+                            <span>Harita Pini</span>
+                          </button>
+                        </div>
                         <p className="mt-1 text-[11px] text-zinc-400">
                           Adres veya konum linki girebilirsiniz.
                         </p>
@@ -876,6 +974,15 @@ export function SelectionModal({
         isOpen={isAuthModalOpen}
         onClose={handleAuthClose}
         onSuccess={handleAuthSuccess}
+      />
+
+      {/* Map Pin Picker Modal */}
+      <MapPinPickerModal
+        isOpen={isMapPinModalOpen}
+        onClose={() => setIsMapPinModalOpen(false)}
+        onConfirm={handleMapPinConfirm}
+        initialLat={structuredGpsAddress?.latitude}
+        initialLng={structuredGpsAddress?.longitude}
       />
     </>
   );
