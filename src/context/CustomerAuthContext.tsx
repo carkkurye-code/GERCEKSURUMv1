@@ -2,6 +2,142 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { supabaseCustomer, isSupabaseConfigured, isUUID, UserProfile } from '@/lib/supabase';
 import { User } from '@supabase/supabase-js';
 
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: any) => void;
+          prompt: (momentListener?: (notification: any) => void) => void;
+          renderButton?: (parent: HTMLElement, options: any) => void;
+        };
+      };
+    };
+  }
+}
+
+/**
+ * Direct Google OAuth 2.0 Implicit Popup as a fallback when GIS One-Tap/Prompt is suppressed.
+ * Opens authentication directly on accounts.google.com with zero Supabase Hosted OAuth redirects.
+ */
+const openGoogleOAuthPopup = (clientId: string): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') return reject(new Error('Pencere bileşeni bulunamadı.'));
+
+    const redirectUri = window.location.origin;
+    const nonce = Math.random().toString(36).substring(2);
+    const scope = encodeURIComponent('openid profile email');
+    const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=id_token&scope=${scope}&nonce=${nonce}&prompt=select_account`;
+
+    const width = 500;
+    const height = 600;
+    const left = window.screenX + (window.innerWidth - width) / 2;
+    const top = window.screenY + (window.innerHeight - height) / 2;
+
+    const popup = window.open(
+      authUrl,
+      'google_direct_oauth',
+      `width=${width},height=${height},left=${left},top=${top},scrollbars=yes,status=yes`
+    );
+
+    if (!popup) {
+      return reject(new Error('Açılır pencere (popup) engellendi. Lütfen tarayıcı izinlerinizi kontrol edin.'));
+    }
+
+    const checkPopupInterval = setInterval(() => {
+      try {
+        if (popup.closed) {
+          clearInterval(checkPopupInterval);
+          reject(new Error('Google giriş penceresi kapatıldı.'));
+          return;
+        }
+
+        const popupUrl = popup.location.href;
+        if (popupUrl && popupUrl.startsWith(redirectUri)) {
+          const hash = popup.location.hash;
+          popup.close();
+          clearInterval(checkPopupInterval);
+
+          const params = new URLSearchParams(hash.replace(/^#/, ''));
+          const idToken = params.get('id_token');
+          if (idToken) {
+            resolve(idToken);
+          } else {
+            reject(new Error('Google OAuth yanıtında id_token bulunamadı.'));
+          }
+        }
+      } catch (e) {
+        // Cross-origin access until popup redirects back to origin
+      }
+    }, 200);
+  });
+};
+
+/**
+ * Directly triggers Google Identity Services (GIS) / Google OAuth flow to acquire a Google ID Token.
+ */
+const acquireGoogleIdToken = (): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      return reject(new Error('Pencere bileşeni bulunamadı.'));
+    }
+
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '828751512411-ugra.apps.googleusercontent.com';
+
+    const handleCredentialResponse = (response: any) => {
+      if (response && response.credential) {
+        resolve(response.credential);
+      } else {
+        reject(new Error('Google kimlik doğrulamasından id_token alınamadı.'));
+      }
+    };
+
+    const launchGis = () => {
+      try {
+        if (!window.google?.accounts?.id) {
+          throw new Error('Google Identity Services SDK bulunamadı.');
+        }
+
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: handleCredentialResponse,
+          auto_select: false,
+          cancel_on_tap_outside: true,
+        });
+
+        window.google.accounts.id.prompt((notification: any) => {
+          if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+            openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+          }
+        });
+      } catch (err) {
+        openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+      }
+    };
+
+    if (window.google?.accounts?.id) {
+      launchGis();
+      return;
+    }
+
+    const existingScript = document.getElementById('google-gsi-client');
+    if (existingScript) {
+      existingScript.addEventListener('load', launchGis, { once: true });
+    } else {
+      const script = document.createElement('script');
+      script.id = 'google-gsi-client';
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = launchGis;
+      script.onerror = () => {
+        openGoogleOAuthPopup(clientId).then(resolve).catch(reject);
+      };
+      document.head.appendChild(script);
+    }
+  });
+};
+
 export type UserRole = 'customer' | 'partner' | 'assistant' | 'admin' | 'super_admin';
 
 export interface CustomerAuthState {
@@ -359,40 +495,39 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return { success: false, error: errorMsg };
       }
 
-      const redirectOrigin = typeof window !== 'undefined' 
-        ? `${window.location.origin}${window.location.pathname}`
-        : '';
+      // 1. Directly acquire Google ID Token from Google (accounts.google.com)
+      const googleIdToken = await acquireGoogleIdToken();
 
-      const { data, error: oauthErr } = await supabaseCustomer.auth.signInWithOAuth({
+      if (!googleIdToken) {
+        const msg = 'Google kimlik doğrulama tokenı alınamadı.';
+        setError(msg);
+        setLoading(false);
+        return { success: false, error: msg };
+      }
+
+      // 2. Pass Google ID Token to Supabase Auth (signInWithIdToken)
+      // Completely bypasses Supabase Hosted OAuth page (no *.supabase.co redirect)
+      const { data, error: idTokenErr } = await supabaseCustomer.auth.signInWithIdToken({
         provider: 'google',
-        options: {
-          redirectTo: redirectOrigin,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'select_account',
-          },
-        },
+        token: googleIdToken,
       });
 
-      if (oauthErr) {
-        console.error('Supabase Google OAuth hatası:', oauthErr);
-        setError(oauthErr.message);
+      if (idTokenErr) {
+        console.error('Supabase Google ID Token giriş hatası:', idTokenErr);
+        setError(idTokenErr.message);
         setLoading(false);
-        return { success: false, error: oauthErr.message };
+        return { success: false, error: idTokenErr.message };
       }
 
-      if (data?.url) {
-        // Direct browser navigation to Google OAuth authentication endpoint
-        if (typeof window !== 'undefined') {
-          window.location.assign(data.url);
-        }
-        return { success: true };
+      if (data?.user) {
+        setUser(data.user);
+        await fetchUserProfile(data.user);
+        setLoading(false);
+        return { success: true, user: data.user };
       }
 
-      const noUrlMsg = 'Google giriş yönlendirme bağlantısı oluşturulamadı.';
-      setError(noUrlMsg);
       setLoading(false);
-      return { success: false, error: noUrlMsg };
+      return { success: true };
     } catch (err: any) {
       const msg = err?.message || 'Google ile giriş yapılırken bir hata oluştu.';
       console.error('Google Auth istisnası:', err);
