@@ -1,0 +1,2855 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { 
+  ArrowRight, Loader2, Phone, Calendar, ShieldCheck, X, Navigation, 
+  MapPin, CheckCircle2, DollarSign, Clock, Radio, Power, AlertCircle, Key,
+  LogOut, User, CheckSquare, ListOrdered, Building, Lock, Mail, RefreshCw,
+  XCircle, Package, UserCheck, CreditCard, FileText, ExternalLink,
+  ChevronDown, ChevronUp, Menu, Wallet, Bell, Settings, ChevronRight, Zap
+} from 'lucide-react';
+import { Link, useLocation } from 'wouter';
+import { supabase, supabaseAssistant, isSupabaseConfigured, db, Assistant, Order, Partner, isUUID, toUUID } from '@/lib/supabase';
+import { useToast } from '@/hooks/use-toast';
+import { AssistantOperationsService } from '@/services/assistantOperations';
+import { LocationEngine } from '@/services/locationEngine';
+import { playNotificationSound, showBrowserNotification } from '@/lib/soundUtils';
+import { LiveDispatchService } from '@/lib/dispatchService';
+import { eventBus } from '@/lib/eventBus';
+
+interface ApplicationFormData {
+  fullName: string;
+  phone: string;
+  email: string;
+  password: string;
+  city: string;
+  motorInfo: string;
+  licenseInfo: string;
+  experience: string;
+  hasCompany: string;
+  notes: string;
+}
+
+const initialFormData: ApplicationFormData = {
+  fullName: '',
+  phone: '',
+  email: '',
+  password: '',
+  city: '',
+  motorInfo: '',
+  licenseInfo: '',
+  experience: '',
+  hasCompany: 'Evet',
+  notes: ''
+};
+
+export interface ResolvedTaskFields {
+  id: string;
+  order_number: string;
+  service_type: 'hemen' | 'gecerken' | string;
+  service_action: 'al' | 'birak';
+  status: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_address: string;
+  task_description: string;
+  pickup_address: string;
+  pickup_address_detail: string;
+  delivery_address: string;
+  delivery_address_detail: string;
+  payment_type: string;
+  notes: string;
+  courier_net: number;
+  customer_price: number;
+  distance: string;
+  duration: string;
+}
+
+export function resolveTaskFields(item: any): ResolvedTaskFields {
+  if (!item) {
+    return {
+      id: '',
+      order_number: '',
+      service_type: 'hemen',
+      service_action: 'al',
+      status: 'pending',
+      customer_name: '',
+      customer_phone: '',
+      customer_address: '',
+      task_description: '',
+      pickup_address: '',
+      pickup_address_detail: '',
+      delivery_address: '',
+      delivery_address_detail: '',
+      payment_type: 'Kapıda Nakit',
+      notes: '',
+      courier_net: 0,
+      customer_price: 0,
+      distance: '',
+      duration: '',
+    };
+  }
+
+  const o = item.order || item;
+  const p = item.payload || o.payload || {};
+
+  console.log('[resolveTaskFields] INPUT item:', item);
+  console.log('[resolveTaskFields] INPUT order (o):', o);
+  console.log('[resolveTaskFields] INPUT payload (p):', p);
+
+  // 1. YAPILACAK İŞ (Task Description - fallback: task_description -> description -> title -> note -> notes)
+  let taskDescription = '';
+  const descCandidates = [
+    item.task_description,
+    o.task_description,
+    p.task_description,
+    item.description,
+    o.description,
+    p.description,
+    item.title,
+    o.title,
+    item.note,
+    o.note,
+    p.note,
+    item.notes,
+    o.notes,
+    p.notes,
+    item.customer_request,
+    item.instruction,
+    item.instruction_text,
+    item.special_request,
+    item.special_notes,
+    item.service_description,
+    item.service_detail,
+    p.task,
+  ];
+
+  for (const cand of descCandidates) {
+    if (cand && typeof cand === 'string' && cand.trim().length > 0 && !cand.startsWith('[')) {
+      const cleanCand = cand.trim();
+      if (cleanCand !== 'Yapılacak iş belirtilmemiş.' && cleanCand !== 'Hizmet Talebi') {
+        taskDescription = cleanCand;
+        break;
+      }
+    }
+  }
+
+  // Check items array/string
+  if (!taskDescription) {
+    const itemsList = item.items || o.items || p.items;
+    if (Array.isArray(itemsList) && itemsList.length > 0) {
+      taskDescription = itemsList
+        .map((it: any) => `${it.quantity || 1}x ${it.title || it.name || it.product_name || 'Ürün'}`)
+        .join(', ');
+    } else if (typeof itemsList === 'string' && itemsList.trim()) {
+      taskDescription = itemsList.trim();
+    }
+  }
+
+  if (!taskDescription) {
+    taskDescription = '';
+  }
+
+  // 2. MÜŞTERİ ADI ("Müşteri" yazısı tek başına gösterilmeyecek)
+  let customerName = '';
+  const nameCandidates = [
+    item.customer_name,
+    item.client_name,
+    item.name,
+    o.customer_name,
+    o.name,
+    p.customer_name,
+    p.name,
+  ];
+  for (const nc of nameCandidates) {
+    if (nc && typeof nc === 'string' && nc.trim()) {
+      const trimmed = nc.trim();
+      if (trimmed !== 'Müşteri') {
+        customerName = trimmed;
+        break;
+      }
+    }
+  }
+
+  // 3. TELEFON
+  let customerPhone = '';
+  const phoneCandidates = [
+    item.customer_phone,
+    item.phone,
+    item.mobile,
+    item.telephone,
+    o.customer_phone,
+    o.phone,
+    p.customer_phone,
+    p.phone,
+  ];
+  for (const pc of phoneCandidates) {
+    if (pc && typeof pc === 'string' && pc.trim()) {
+      customerPhone = pc.trim();
+      break;
+    }
+  }
+
+  // 4. ALINACAK ADRES
+  let pickupAddress = '';
+  const pickupCandidates = [
+    item.pickup_address,
+    item.origin_address,
+    item.start_address,
+    o.pickup_address,
+    o.origin_address,
+    p.pickup_address,
+  ];
+  for (const pac of pickupCandidates) {
+    if (pac && typeof pac === 'string' && pac.trim()) {
+      pickupAddress = pac.trim();
+      break;
+    }
+  }
+
+  // 5. ALINACAK ADRES DETAYI
+  let pickupAddressDetail = '';
+  const pickupDetailCandidates = [
+    item.pickup_address_detail,
+    item.pickup_detail,
+    item.address_detail,
+    item.details,
+    o.pickup_detail,
+    o.address_detail,
+    p.pickup_address_detail,
+    p.address_detail,
+  ];
+  for (const padc of pickupDetailCandidates) {
+    if (padc && typeof padc === 'string' && padc.trim()) {
+      pickupAddressDetail = padc.trim();
+      break;
+    }
+  }
+
+  // 6. TESLİM ADRESİ
+  let deliveryAddress = '';
+  const deliveryCandidates = [
+    item.delivery_address,
+    item.destination_address,
+    item.customer_address,
+    o.delivery_address,
+    o.customer_address,
+    p.delivery_address,
+  ];
+  for (const dac of deliveryCandidates) {
+    if (dac && typeof dac === 'string' && dac.trim()) {
+      deliveryAddress = dac.trim();
+      break;
+    }
+  }
+
+  // 7. TESLİM ADRESİ DETAYI
+  let deliveryAddressDetail = '';
+  const deliveryDetailCandidates = [
+    item.delivery_address_detail,
+    item.delivery_detail,
+    item.address_detail,
+    item.details,
+    o.delivery_detail,
+    o.address_detail,
+    p.delivery_address_detail,
+  ];
+  for (const dadc of deliveryDetailCandidates) {
+    if (dadc && typeof dadc === 'string' && dadc.trim()) {
+      if (dadc.trim() !== pickupAddressDetail || !pickupAddress) {
+        deliveryAddressDetail = dadc.trim();
+        break;
+      }
+    }
+  }
+
+  // 8. ÖDEME
+  let paymentType = '';
+  const paymentCandidates = [
+    item.payment_type,
+    item.payment_method,
+    o.payment_type,
+    p.payment_type,
+  ];
+  for (const pay of paymentCandidates) {
+    if (pay && typeof pay === 'string' && pay.trim()) {
+      paymentType = pay.trim();
+      break;
+    }
+  }
+
+  // 9. SİPARİŞ NOTU
+  let notes = '';
+  const notesCandidates = [
+    item.notes,
+    item.customer_note,
+    o.notes,
+    o.customer_note,
+    p.customer_note,
+    p.notes,
+  ];
+  for (const n of notesCandidates) {
+    if (n && typeof n === 'string' && n.trim()) {
+      const clean = n.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
+      if (clean && clean !== taskDescription && clean !== 'Hizmet Talebi' && clean !== 'Yapılacak iş belirtilmemiş.') {
+        notes = clean;
+        break;
+      }
+    }
+  }
+
+  // 10. KURYE KAZANCI
+  let courierNet = 0;
+  const netCandidates = [
+    item.courier_net,
+    o.courier_net,
+    p.courier_net,
+    item.assistant_earning,
+    item.courier_fee,
+    o.assistant_earning,
+    o.courier_fee,
+    p.assistant_earning,
+    p.courier_fee,
+  ];
+  for (const net of netCandidates) {
+    if (typeof net === 'number' && net > 0) {
+      courierNet = net;
+      break;
+    } else if (typeof net === 'string' && !isNaN(parseFloat(net)) && parseFloat(net) > 0) {
+      courierNet = parseFloat(net);
+      break;
+    }
+  }
+
+  // 11. MÜŞTERİ FİYATI
+  let customerPrice = 0;
+  const priceCandidates = [
+    item.customer_price,
+    o.customer_price,
+    p.customer_price,
+    item.total_price,
+    item.price,
+    o.total_price,
+    o.price,
+    p.customer_price,
+    p.total_price,
+    p.price,
+  ];
+  for (const pr of priceCandidates) {
+    if (typeof pr === 'number' && pr > 0) {
+      customerPrice = pr;
+      break;
+    } else if (typeof pr === 'string' && !isNaN(parseFloat(pr)) && parseFloat(pr) > 0) {
+      customerPrice = parseFloat(pr);
+      break;
+    }
+  }
+
+  // 12. MESAFE VE SÜRE
+  let distance = '';
+  const distCandidates = [
+    item.distance,
+    item.estimated_distance,
+    item.calc_distance,
+    o.distance,
+    o.estimated_distance,
+    p.distance,
+    p.estimated_distance,
+  ];
+  for (const dist of distCandidates) {
+    if (dist !== undefined && dist !== null && String(dist).trim() !== '') {
+      const distStr = String(dist).trim();
+      distance = distStr.includes('km') || distStr.includes('m') ? distStr : `${distStr} km`;
+      break;
+    }
+  }
+
+  let duration = '';
+  const durCandidates = [
+    item.duration,
+    item.estimated_duration,
+    item.estimated_time,
+    o.duration,
+    o.estimated_duration,
+    o.estimated_time,
+    p.duration,
+    p.estimated_duration,
+  ];
+  for (const dur of durCandidates) {
+    if (dur !== undefined && dur !== null && String(dur).trim() !== '') {
+      const durStr = String(dur).trim();
+      duration = durStr.includes('dk') || durStr.includes('min') || durStr.includes('saat') ? durStr : `${durStr} dk`;
+      break;
+    }
+  }
+
+  // 13. HİZMET TİPİ (hemen vs gecerken)
+  let serviceType: 'hemen' | 'gecerken' = 'hemen';
+  const rawServiceType = item.service_type || item.delivery_type || o.service_type || o.delivery_type || p.service_type || p.delivery_type || item.task_type;
+  if (rawServiceType === 'gecerken' || rawServiceType === 'gecerken_ugra') {
+    serviceType = 'gecerken';
+  } else if (rawServiceType === 'hemen' || rawServiceType === 'hemen_ugra') {
+    serviceType = 'hemen';
+  } else {
+    const fullText = (item.notes || '') + ' ' + (item.task_description || '') + ' ' + JSON.stringify(item.items || []) + ' ' + (o.notes || '') + ' ' + (o.task_description || '');
+    if (fullText.includes('Geçerken') || fullText.includes('gecerken')) {
+      serviceType = 'gecerken';
+    } else {
+      serviceType = 'hemen';
+    }
+  }
+
+  // 14. HİZMET EYLEMİ (al vs birak)
+  let serviceAction: 'al' | 'birak' = 'al';
+  const rawAction = item.service_action || item.service_mode || item.action_type || o.service_action || o.service_mode || o.action_type || p.service_action || p.service_mode || p.action_type;
+  if (rawAction === 'birak') {
+    serviceAction = 'birak';
+  } else if (rawAction === 'al') {
+    serviceAction = 'al';
+  } else {
+    const fullText = (item.notes || '') + ' ' + (item.task_description || '') + ' ' + JSON.stringify(item.items || []) + ' ' + (o.notes || '') + ' ' + (o.task_description || '');
+    if (fullText.includes('Hazır Olanı Bırak') || fullText.includes('Bırak') || fullText.includes('birak')) {
+      serviceAction = 'birak';
+    } else {
+      serviceAction = 'al';
+    }
+  }
+
+  const id = item.id || o.id || '';
+  const orderNumber = item.order_number || (id ? id.slice(0, 8).toUpperCase() : 'GÖREV');
+  const status = item.status || o.status || 'pending';
+
+  const resolved: ResolvedTaskFields = {
+    id,
+    order_number: orderNumber,
+    service_type: serviceType,
+    service_action: serviceAction,
+    status,
+    customer_name: customerName,
+    customer_phone: customerPhone,
+    customer_address: deliveryAddress || pickupAddress || item.customer_address || o.customer_address || '',
+    task_description: taskDescription,
+    pickup_address: pickupAddress,
+    pickup_address_detail: pickupAddressDetail,
+    delivery_address: deliveryAddress,
+    delivery_address_detail: deliveryAddressDetail,
+    payment_type: paymentType || 'Kapıda Nakit',
+    notes,
+    courier_net: courierNet,
+    customer_price: customerPrice,
+    distance,
+    duration,
+  };
+
+  console.log('[resolveTaskFields] OUTPUT r:', resolved);
+  return resolved;
+}
+
+// Sub-components for clean reusable UI rendering according to guidelines
+function TaskDescriptionCard({ description }: { description: string }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+
+  if (!description || description.trim() === '' || description === 'Yapılacak iş belirtilmemiş.' || description === 'Hizmet Talebi') {
+    return null;
+  }
+
+  const cleanDesc = description.trim();
+  const isLong = cleanDesc.length > 110 || cleanDesc.split('\n').length > 4;
+
+  return (
+    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1">
+      <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider block">
+        YAPILACAK İŞ
+      </span>
+      <div className={`text-[#1F2937] font-medium text-xs leading-relaxed ${isExpanded ? 'max-h-[250px] overflow-y-auto pr-1' : 'line-clamp-4'}`}>
+        <p className="whitespace-pre-wrap">{cleanDesc}</p>
+      </div>
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setIsExpanded(!isExpanded)}
+          className="text-[#2563EB] font-bold text-xs pt-0.5 transition-colors cursor-pointer"
+        >
+          {isExpanded ? 'Daha Az Göster' : 'Devamını Gör'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function CustomerInfoCard({ name, phone }: { name?: string; phone?: string }) {
+  const cleanName = name && name.trim() !== '' && name.trim() !== 'Müşteri' ? name.trim() : null;
+  const cleanPhone = phone && phone.trim() !== '' ? phone.trim() : null;
+
+  return (
+    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1.5 text-xs w-full min-w-0">
+      <div className="flex items-center justify-between gap-2 min-w-0">
+        <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider block shrink-0">MÜŞTERİ BİLGİLERİ</span>
+        {cleanPhone ? (
+          <a
+            href={`tel:${cleanPhone}`}
+            className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
+          >
+            <Phone className="w-3 h-3 text-[#6B7280]" />
+            <span>Müşteriyi Ara</span>
+          </a>
+        ) : (
+          <span className="px-2.5 py-1 bg-white opacity-50 text-[#6B7280] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm shrink-0 ml-auto flex items-center gap-1 cursor-not-allowed">
+            <Phone className="w-3 h-3 text-[#6B7280]" />
+            <span>Müşteriyi Ara</span>
+          </span>
+        )}
+      </div>
+      <div className="space-y-0.5 min-w-0">
+        {cleanName && (
+          <div className="text-[#1F2937] font-semibold text-xs truncate">
+            <span>{cleanName}</span>
+          </div>
+        )}
+        <div className="text-[#6B7280] font-mono text-xs">
+          <span>Telefon: {cleanPhone || 'Belirtilmemiş'}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DistanceDurationCard({ distance, duration }: { distance?: string; duration?: string }) {
+  if (!distance && !duration) return null;
+
+  return (
+    <div className="grid grid-cols-2 gap-2 text-xs">
+      {distance && (
+        <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] space-y-0.5">
+          <span className="text-[10px] text-[#6B7280] font-semibold uppercase tracking-wider block">Tahmini Mesafe</span>
+          <span className="text-[#1F2937] font-medium text-xs font-mono block">{distance}</span>
+        </div>
+      )}
+      {duration && (
+        <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] space-y-0.5">
+          <span className="text-[10px] text-[#6B7280] font-semibold uppercase tracking-wider block">Tahmini Süre</span>
+          <span className="text-[#1F2937] font-medium text-xs font-mono block">{duration}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AsistanPage() {
+  const { toast } = useToast();
+  const [, setLocation] = useLocation();
+
+  // Mode switcher: 'panel' or 'application'
+  const [activeTabMode, setActiveTabMode] = useState<'panel' | 'application'>('panel');
+  
+  // Auth state (Supabase Auth)
+  const [authUser, setAuthUser] = useState<any>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [loginEmail, setLoginEmail] = useState<string>('');
+  const [loginPassword, setLoginPassword] = useState<string>('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginSubmitting, setLoginSubmitting] = useState<boolean>(false);
+
+  // Assistant & Operations state
+  const [currentAssistant, setCurrentAssistant] = useState<Assistant | null>(null);
+  const [connectedPartner, setConnectedPartner] = useState<Partner | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  
+  // Drawer & Modal state for mobile courier experience
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+  const [activeModal, setActiveModal] = useState<'wallet' | 'notifications' | 'settings' | null>(null);
+  
+
+  // Tabs inside Assistant Panel: 'pending' | 'active' | 'completed' | 'profile'
+  const [panelTab, setPanelTab] = useState<'pending' | 'active' | 'completed' | 'profile'>('pending');
+  
+  // Orders & Tasks lists
+  const [allOrders, setAllOrders] = useState<Order[]>([]);
+  const [rejectedOrderIds, setRejectedOrderIds] = useState<Set<string>>(new Set());
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  // Filter Orders for specific tabs
+  const pendingOrders = allOrders.filter((o) => {
+    if (rejectedOrderIds.has(o.id)) return false;
+    const isPendingStatus = ['pending', 'created', 'bekliyor', 'beklemede', 'hazirlaniyor', 'hazir'].includes(o.status);
+    const isAssignedToMeOrOpen = !o.assistant_id || (currentAssistant && (o.assistant_id === currentAssistant.id || o.assistant_id === currentAssistant.user_id));
+    return isPendingStatus && isAssignedToMeOrOpen;
+  });
+
+  const activeOrders = allOrders.filter((o) => {
+    const isActiveStatus = ['rezerve', 'accepted', 'reserved', 'dogrulandi', 'yolda', 'kuryede', 'teslimatta', 'in_progress', 'on_the_way'].includes(o.status);
+    const isMine = currentAssistant && (o.assistant_id === currentAssistant.id || o.assistant_id === currentAssistant.user_id);
+    return isActiveStatus && isMine;
+  });
+
+  const completedOrders = allOrders.filter((o) => {
+    const isCompletedStatus = ['teslim_edildi', 'tamamlandi', 'completed'].includes(o.status);
+    const isMine = currentAssistant && (o.assistant_id === currentAssistant.id || o.assistant_id === currentAssistant.user_id);
+    return isCompletedStatus && isMine;
+  });
+
+  // Cancellation modal state for "Ulaşılamadı"
+  const [cancelModalOrder, setCancelModalOrder] = useState<any | null>(null);
+  const [cancelReasonText, setCancelReasonText] = useState<string>('');
+  const [isSubmittingCancel, setIsSubmittingCancel] = useState<boolean>(false);
+
+  // Delivery Code Verification state
+  const [verificationCodes, setVerificationCodes] = useState<Record<string, string>>({});
+  const [verificationErrors, setVerificationErrors] = useState<Record<string, string>>({});
+  const [verifiedOrderIds, setVerifiedOrderIds] = useState<Record<string, boolean>>({});
+  const [verifyingOrder, setVerifyingOrder] = useState<string | null>(null);
+
+  // Lock body scroll when cancel modal is open
+  useEffect(() => {
+    if (cancelModalOrder) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = '';
+    }
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [cancelModalOrder]);
+
+  // Candidate Application state
+  const [vehicleType, setVehicleType] = useState<'motosiklet' | 'bisiklet'>('motosiklet');
+  const [stage, setStage] = useState<'form' | 'success'>('form');
+  const [formData, setFormData] = useState<ApplicationFormData>(initialFormData);
+  const [isSubmittingApp, setIsSubmittingApp] = useState(false);
+
+  // 1. Initialize Supabase Session & Listen to Auth Changes (No localStorage)
+  const checkAndInitSession = useCallback(async () => {
+    setAuthLoading(true);
+    setLoginError(null);
+    try {
+      if (!isSupabaseConfigured || !supabaseAssistant) {
+        setAuthUser(null);
+        setCurrentAssistant(null);
+        return;
+      }
+
+      const { data: sessionData } = await supabaseAssistant.auth.getSession();
+      const user = sessionData?.session?.user || null;
+
+      if (!user) {
+        setAuthUser(null);
+        setCurrentAssistant(null);
+        return;
+      }
+
+      // Check public.profiles role === 'assistant'
+      let profile: any = null;
+      if (isUUID(user.id)) {
+        const { data, error: profileErr } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (profileErr) {
+          console.error('Error fetching profile for assistant session:', profileErr);
+        }
+        profile = data;
+      }
+
+      if (!profile || profile.role !== 'assistant') {
+        // Auto sign-out if not an assistant account
+        await supabaseAssistant.auth.signOut();
+        setAuthUser(null);
+        setCurrentAssistant(null);
+        setLoginError('Bu hesap asistan hesabı değildir.');
+        return;
+      }
+
+      setAuthUser(user);
+
+      // Rule 3: profile.assistant_id
+      const assistantId = profile.assistant_id || profile.id || user.id;
+
+      // Rule 4 & 5: Fetch from assistants table
+      let asstRecord = await db.getAssistantById(assistantId, user.email);
+
+      if (!asstRecord && isSupabaseConfigured && supabase) {
+        // Fallback row check in assistants table with valid UUID check
+        try {
+          if (isUUID(assistantId)) {
+            const { data: rawAsst } = await supabase
+              .from('assistants')
+              .select('*')
+              .eq('id', assistantId)
+              .maybeSingle();
+            if (rawAsst) asstRecord = rawAsst as Assistant;
+          }
+        } catch (e) {
+          console.warn('[AsistanPage] Assistant fallback query notice:', e);
+        }
+      }
+
+      if (asstRecord) {
+        setCurrentAssistant(asstRecord);
+        setIsOnline(asstRecord.is_online !== false);
+
+        // Fetch connected partner if exists
+        if (asstRecord.partner_id) {
+          const partnerData = await db.getPartnerById(asstRecord.partner_id);
+          setConnectedPartner(partnerData);
+        }
+      } else {
+        // Construct fallback assistant profile
+        const fallbackAsst: Assistant = {
+          id: assistantId,
+          user_id: user.id,
+          full_name: profile.full_name || user.email?.split('@')[0] || 'Saha Asistanı',
+          phone: profile.phone || '',
+          email: user.email,
+          city: 'İstanbul',
+          vehicle_type: 'motosiklet',
+          active: true,
+          status: 'aktif',
+          is_online: true,
+          task_status: 'Müsait',
+          created_at: new Date().toISOString()
+        };
+        setCurrentAssistant(fallbackAsst);
+      }
+    } catch (err: any) {
+      console.error('Session init error:', err);
+      setLoginError(err.message || 'Oturum açılırken bir hata oluştu.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkAndInitSession();
+
+    if (isSupabaseConfigured && supabaseAssistant) {
+      const { data: listener } = supabaseAssistant.auth.onAuthStateChange((event: any) => {
+        if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+          checkAndInitSession();
+        } else if (event === 'SIGNED_OUT') {
+          setAuthUser(null);
+          setCurrentAssistant(null);
+        }
+      });
+
+      return () => {
+        listener?.subscription?.unsubscribe();
+      };
+    }
+  }, [checkAndInitSession]);
+
+  // Check if current user is an approved and active assistant
+  const isApprovedAssistant = Boolean(
+    currentAssistant && currentAssistant.active !== false
+  );
+
+  // Ensure activeTabMode is locked to 'panel' for approved active assistants
+  useEffect(() => {
+    if (!authLoading) {
+      if (isApprovedAssistant && activeTabMode !== 'panel') {
+        setActiveTabMode('panel');
+      }
+    }
+  }, [isApprovedAssistant, authLoading, activeTabMode]);
+
+  // Fetch tasks assigned to / available for this assistant from public.orders and public.tasks
+  const fetchAssistantOrders = useCallback(async () => {
+    if (!currentAssistant) return;
+    setOrdersLoading(true);
+    try {
+      let tasksList: any[] = [];
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const [ordersRes, tasksRes] = await Promise.all([
+            supabase.from('orders').select('*').order('created_at', { ascending: false }),
+            supabase.from('tasks').select('*').order('created_at', { ascending: false })
+          ]);
+
+          const ordersMap = new Map<string, any>();
+
+          if (ordersRes.data) {
+            ordersRes.data.forEach((o: any) => {
+              ordersMap.set(o.id, { ...o });
+            });
+          }
+
+          if (tasksRes.data) {
+            tasksRes.data.forEach((t: any) => {
+              const existing = ordersMap.get(t.id);
+              if (existing) {
+                ordersMap.set(t.id, {
+                  ...t,
+                  ...existing,
+                  customer_name: existing.customer_name || t.customer_name || '',
+                  customer_phone: existing.customer_phone || t.customer_phone || '',
+                });
+              } else {
+                ordersMap.set(t.id, { ...t });
+              }
+            });
+          }
+
+          tasksList = Array.from(ordersMap.values()).map((t: any) => {
+            let desc = t.task_description || t.title || t.description || '';
+            if (!desc && t.notes) {
+              const clean = t.notes.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
+              if (clean) desc = clean;
+            }
+            let noteStr = '';
+            if (t.notes) {
+              const cleanNote = t.notes.replace(/\[.*?\]/g, '').replace(/• Adres Detayı:[\s\S]*/g, '').trim();
+              if (cleanNote && cleanNote !== desc) {
+                noteStr = cleanNote;
+              }
+            }
+            return {
+              ...t,
+              customer_name: t.customer_name || t.client_name || '',
+              customer_phone: t.customer_phone || t.phone || '',
+              pickup_address: t.pickup_address || '',
+              delivery_address: t.delivery_address || t.customer_address || '',
+              address_detail: t.address_detail || t.details || '',
+              payment_type: t.payment_type || t.payment_method || 'Kapıda Nakit',
+              courier_net: t.courier_net ?? t.courier_fee ?? t.assistant_earning ?? 0,
+              customer_price: t.customer_price ?? t.total_price ?? t.price ?? 0,
+              total_price: t.customer_price ?? t.total_price ?? t.price ?? 0,
+              service_type: t.service_type || t.delivery_type || (t.task_type === 'gecerken_ugra' ? 'gecerken' : 'hemen'),
+              task_description: desc ? desc : undefined,
+              notes: noteStr ? noteStr : undefined,
+            };
+          });
+        } catch (e) {
+          console.warn('[AsistanPage] Supabase tasks fetch warning:', e);
+        }
+      }
+
+      setAllOrders(tasksList as Order[]);
+    } catch (err) {
+      console.error('Error fetching assistant tasks:', err);
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, [currentAssistant]);
+
+  useEffect(() => {
+    if (currentAssistant) {
+      fetchAssistantOrders();
+      const interval = setInterval(fetchAssistantOrders, 8000);
+      return () => clearInterval(interval);
+    }
+  }, [currentAssistant, fetchAssistantOrders]);
+
+  // Subscribe to Realtime tasks & orders table updates
+  useEffect(() => {
+    if (!currentAssistant) return;
+
+    let channel: any = null;
+    if (isSupabaseConfigured && supabase) {
+      channel = supabase
+        .channel(`assistant-orders-tasks-${currentAssistant.id}`)
+        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'tasks' }, () => {
+          fetchAssistantOrders();
+        })
+        .on('postgres_changes' as any, { event: '*', schema: 'public', table: 'orders' }, () => {
+          fetchAssistantOrders();
+        })
+        .subscribe();
+    }
+
+    return () => {
+      if (channel && supabase) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [currentAssistant, fetchAssistantOrders]);
+
+  // Periodic GPS location recording (Location Infrastructure - assistant_locations table)
+  useEffect(() => {
+    if (!currentAssistant || !isOnline) return;
+
+    const pingLocation = async () => {
+      try {
+        const lat = 40.7731 + (Math.random() - 0.5) * 0.01;
+        const lng = 30.3948 + (Math.random() - 0.5) * 0.01;
+
+        await db.recordAssistantLocation(currentAssistant.id, lat, lng, 18);
+        await LocationEngine.processLocationUpdate({
+          assistantId: currentAssistant.id,
+          latitude: lat,
+          longitude: lng,
+          speed: 18,
+          accuracy: 10,
+          heading: 0,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (err) {
+        console.warn('GPS location ping failed:', err);
+      }
+    };
+
+    pingLocation();
+    const locInterval = setInterval(pingLocation, 15000);
+    return () => clearInterval(locInterval);
+  }, [currentAssistant, isOnline]);
+
+  // Rule 1 & 2: Asistan Giriş (Assistant Login using Supabase Auth signInWithPassword)
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+    setLoginSubmitting(true);
+
+    try {
+      if (!loginEmail || !loginPassword) {
+        throw new Error('E-posta adresi ve şifrenizi giriniz.');
+      }
+
+      const cleanEmail = loginEmail.trim().toLowerCase();
+
+      if (isSupabaseConfigured && supabaseAssistant) {
+        // 1. Supabase Auth signInWithPassword
+        const { data: authData, error: authErr } = await supabaseAssistant.auth.signInWithPassword({
+          email: cleanEmail,
+          password: loginPassword,
+        });
+
+        if (authErr) {
+          if (authErr.message.includes('Invalid login credentials')) {
+            throw new Error('E-posta adresi veya şifre hatalı.');
+          }
+          throw new Error(authErr.message || 'Giriş yapılırken bir hata oluştu.');
+        }
+
+        if (!authData?.user) {
+          throw new Error('Oturum başlatılamadı.');
+        }
+
+        // Rule 2: Check public.profiles role === 'assistant'
+        let profile: any = null;
+        if (isUUID(authData.user.id)) {
+          const { data, error: profileErr } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', authData.user.id)
+            .maybeSingle();
+
+          if (profileErr) {
+            console.error('Error fetching profile on login:', profileErr);
+          }
+          profile = data;
+        }
+
+        if (!profile || profile.role !== 'assistant') {
+          await supabaseAssistant.auth.signOut();
+          throw new Error('Bu hesap asistan hesabı değildir.');
+        }
+
+        toast({
+          title: 'Giriş Başarılı ✅',
+          description: 'Asistan paneline yönlendiriliyorsunuz.',
+        });
+
+        await checkAndInitSession();
+      } else {
+        throw new Error('Supabase veritabanı bağlantısı henüz yapılandırılmamış.');
+      }
+    } catch (err: any) {
+      console.error('Assistant login catch error:', err);
+      setLoginError(err.message || 'Giriş sırasında hata oluştu.');
+    } finally {
+      setLoginSubmitting(false);
+    }
+  };
+
+  // Rule 13: Sign Out (Çıkış Yap)
+  const handleLogout = async () => {
+    try {
+      if (isSupabaseConfigured && supabaseAssistant) {
+        await supabaseAssistant.auth.signOut();
+      }
+      setAuthUser(null);
+      setCurrentAssistant(null);
+      setConnectedPartner(null);
+      setLoginError(null);
+      toast({
+        title: 'Çıkış Yapıldı',
+        description: 'Asistan oturumunuz kapatıldı.',
+      });
+    } catch (err) {
+      console.error('Logout error:', err);
+    }
+  };
+
+  // Online / Offline Toggle
+  const handleToggleOnline = async () => {
+    if (!currentAssistant) return;
+
+    if (isOnline && activeOrders.length > 0) {
+      return;
+    }
+
+    const nextState = !isOnline;
+    setIsOnline(nextState);
+
+    try {
+      if (isSupabaseConfigured && supabase) {
+        await supabase
+          .from('assistants')
+          .update({ status: nextState ? 'aktif' : 'pasif' })
+          .eq('id', currentAssistant.id);
+      }
+      toast({
+        title: nextState ? 'Çevrimiçi Olundu 🟢' : 'Çevrimdışı Olundu 🔴',
+        description: nextState ? 'Saha sipariş bildirimleri aktif.' : 'Saha bildirimleri durduruldu.',
+      });
+    } catch (err) {
+      console.warn('Error updating online status:', err);
+    }
+  };
+
+  // 1. STATUS = "beklemede" -> "Kabul Et"
+  const handleAcceptOrder = async (orderId: string, offerId?: string) => {
+    if (!currentAssistant) return;
+
+    if (activeOrders.length > 0) {
+      toast({
+        title: 'Aktif Göreviniz Var',
+        description: 'Aktif bir göreviniz varken yeni görev kabul edemezsiniz.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setActionLoading(orderId);
+    const assistantId = currentAssistant.id || currentAssistant.user_id || '';
+    const nowIso = new Date().toISOString();
+
+    // Optimistic state update so UI moves order to active immediately
+    setAllOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? { ...o, assistant_id: assistantId, status: 'accepted' }
+          : o
+      )
+    );
+
+    try {
+      if (isSupabaseConfigured && supabase) {
+        let { error: ordersErr } = await supabase
+          .from('orders')
+          .update({
+            assistant_id: assistantId,
+            status: 'accepted',
+            reserved_at: nowIso
+          })
+          .eq('id', orderId);
+
+        if (ordersErr) {
+          const { error: err2 } = await supabase
+            .from('orders')
+            .update({
+              assistant_id: assistantId,
+              status: 'rezerve',
+              reserved_at: nowIso
+            })
+            .eq('id', orderId);
+          ordersErr = err2;
+        }
+
+        if (ordersErr) {
+          console.error('Error updating orders table for accept:', ordersErr);
+          throw new Error(ordersErr.message || 'Sipariş kabul edilirken veritabanı hatası oluştu.');
+        }
+
+        try {
+          await supabase.from('tasks').update({
+            status: 'accepted',
+            assistant_id: assistantId,
+            reserved_at: nowIso
+          }).eq('id', orderId);
+        } catch (tErr) {
+          console.warn('Optional tasks update notice:', tErr);
+        }
+      }
+
+      const targetOfferId = offerId || `off_${Date.now()}`;
+      await LiveDispatchService.acceptOffer(orderId, targetOfferId, assistantId);
+
+      await fetchAssistantOrders();
+      setPanelTab('active');
+    } catch (err: any) {
+      console.error('Error accepting order:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'Sipariş kabul edilemedi.',
+        variant: 'destructive',
+      });
+      await fetchAssistantOrders();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // 3. STATUS = "rezerve" -> "Doğrulandı"
+  const handleVerifyOrder = async (orderId: string) => {
+    if (!currentAssistant) return;
+    setActionLoading(orderId);
+    try {
+      const nowIso = new Date().toISOString();
+      if (isSupabaseConfigured && supabase) {
+        const { error: ordersErr } = await supabase
+          .from('orders')
+          .update({
+            status: 'dogrulandi',
+            verified_at: nowIso
+          })
+          .eq('id', orderId);
+
+        if (ordersErr) {
+          console.error('Error updating orders table for dogrulandi:', ordersErr);
+          throw new Error(ordersErr.message || 'Sipariş doğrulanırken veritabanı hatası oluştu.');
+        }
+
+        try {
+          await supabase
+            .from('tasks')
+            .update({
+              status: 'dogrulandi',
+              verified_at: nowIso
+            })
+            .eq('id', orderId);
+        } catch (tErr) {
+          console.warn('Optional tasks update notice:', tErr);
+        }
+      }
+
+      await fetchAssistantOrders();
+    } catch (err: any) {
+      console.error('Error verifying order:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'İşlem gerçekleştirilemedi.',
+        variant: 'destructive',
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // 4. STATUS = "rezerve" -> "Ulaşılamadı" (İptal)
+  const handleCancelOrder = async (orderId: string, reason: string) => {
+    if (!currentAssistant) return;
+    setIsSubmittingCancel(true);
+    try {
+      const nowIso = new Date().toISOString();
+      if (isSupabaseConfigured && supabase) {
+        let updateOrderErr = null;
+        const res1 = await supabase
+          .from('orders')
+          .update({
+            status: 'cancelled',
+            cancel_reason: reason
+          })
+          .eq('id', orderId);
+
+        if (res1.error) {
+          const res2 = await supabase
+            .from('orders')
+            .update({
+              status: 'iptal',
+              cancel_reason: reason
+            })
+            .eq('id', orderId);
+          updateOrderErr = res2.error;
+        } else {
+          updateOrderErr = null;
+        }
+
+        if (updateOrderErr) {
+          console.error('Error updating orders table for cancel:', updateOrderErr);
+          throw new Error(updateOrderErr.message || 'Sipariş iptal edilirken veritabanı hatası oluştu.');
+        }
+
+        try {
+          await supabase
+            .from('tasks')
+            .update({
+              status: 'cancelled',
+              cancel_reason: reason
+            })
+            .eq('id', orderId);
+        } catch (tErr) {
+          console.warn('Optional tasks update notice:', tErr);
+        }
+      }
+
+      setCancelModalOrder(null);
+      setCancelReasonText('');
+      await fetchAssistantOrders();
+    } catch (err: any) {
+      console.error('Error canceling order:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'İptal işlemi gerçekleştirilemedi.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSubmittingCancel(false);
+    }
+  };
+
+  // 5. STATUS = "dogrulandi" -> "Yola Çık"
+  const handlePickupOrder = async (orderId: string) => {
+    if (!currentAssistant) return;
+    setActionLoading(orderId);
+    try {
+      const nowIso = new Date().toISOString();
+      if (isSupabaseConfigured && supabase) {
+        await Promise.allSettled([
+          supabase.from('orders').update({
+            status: 'yolda',
+            picked_up_at: nowIso
+          }).eq('id', orderId),
+          supabase.from('tasks').update({
+            status: 'yolda',
+            picked_up_at: nowIso
+          }).eq('id', orderId)
+        ]);
+      }
+
+      await fetchAssistantOrders();
+    } catch (err: any) {
+      console.error('Error updating order to yolda:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'İşlem gerçekleştirilemedi.',
+        variant: 'destructive',
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Teslimat Kodu Doğrulama
+  const handleVerifyDeliveryCode = async (order: any) => {
+    const enteredCode = (verificationCodes[order.id] || '').trim();
+    const expectedCode = String(order.delivery_code || '').trim();
+
+    if (!enteredCode || enteredCode.length !== 6) {
+      setVerificationErrors(prev => ({ ...prev, [order.id]: 'Teslim kodu 6 haneli olmalıdır.' }));
+      return;
+    }
+
+    if (enteredCode !== expectedCode) {
+      setVerificationErrors(prev => ({ ...prev, [order.id]: 'Teslim kodu hatalı.' }));
+      return;
+    }
+
+    setVerifyingOrder(order.id);
+    setVerificationErrors(prev => ({ ...prev, [order.id]: '' }));
+
+    try {
+      const nowIso = new Date().toISOString();
+      if (isSupabaseConfigured && supabase) {
+        await Promise.allSettled([
+          supabase.from('orders').update({
+            delivery_code_verified: true,
+            delivery_code_verified_at: nowIso
+          }).eq('id', order.id),
+          supabase.from('tasks').update({
+            delivery_code_verified: true,
+            delivery_code_verified_at: nowIso
+          }).eq('id', order.id)
+        ]);
+      }
+
+      setVerifiedOrderIds(prev => ({ ...prev, [order.id]: true }));
+      await fetchAssistantOrders();
+    } catch (err: any) {
+      console.error('Error verifying delivery code:', err);
+      setVerificationErrors(prev => ({ ...prev, [order.id]: 'Kod doğrulanırken hata oluştu.' }));
+    } finally {
+      setVerifyingOrder(null);
+    }
+  };
+
+  // 6. STATUS = "yolda" -> "Teslim Edildi"
+  const handleCompleteOrder = async (orderId: string) => {
+    if (!currentAssistant) return;
+    setActionLoading(orderId);
+    try {
+      const nowIso = new Date().toISOString();
+      if (isSupabaseConfigured && supabase) {
+        await Promise.allSettled([
+          supabase.from('orders').update({
+            status: 'teslim_edildi',
+            delivered_at: nowIso
+          }).eq('id', orderId),
+          supabase.from('tasks').update({
+            status: 'teslim_edildi',
+            delivered_at: nowIso
+          }).eq('id', orderId)
+        ]);
+      }
+
+      await fetchAssistantOrders();
+      setPanelTab('completed');
+    } catch (err: any) {
+      console.error('Error completing order:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'Sipariş tamamlanamadı.',
+        variant: 'destructive',
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Sipariş Reddet (Reject Order)
+  const handleRejectOrder = async (orderId: string, offerId?: string) => {
+    if (!currentAssistant) return;
+    setActionLoading(orderId);
+    try {
+      setRejectedOrderIds((prev) => new Set(prev).add(orderId));
+
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const targetOfferId = offerId;
+          if (targetOfferId && isUUID(targetOfferId)) {
+            await supabase.from('dispatch_offers').update({ status: 'rejected' }).eq('id', targetOfferId);
+          } else if (orderId) {
+            const validTaskId = isUUID(orderId) ? orderId : toUUID(orderId);
+            const assistantUserIds = [currentAssistant.user_id, currentAssistant.id].filter(Boolean);
+            await supabase.from('dispatch_offers').update({ status: 'rejected' }).eq('task_id', validTaskId).in('assistant_id', assistantUserIds);
+          }
+        } catch (dbErr) {
+          console.warn('[AsistanPage] Reject offer update notice:', dbErr);
+        }
+      }
+
+      await fetchAssistantOrders();
+    } catch (err: any) {
+      toast({
+        title: 'Hata',
+        description: err.message || 'İşlem başarısız.',
+        variant: 'destructive',
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Candidate application handlers
+  const handleAppInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const handleAppSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.email.trim() || !formData.password.trim()) {
+      toast({
+        title: 'Eksik Bilgi',
+        description: 'E-posta ve şifre alanları zorunludur.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setIsSubmittingApp(true);
+    try {
+      await db.createAssistantApplication({
+        full_name: formData.fullName,
+        phone: formData.phone,
+        email: formData.email,
+        vehicle_type: vehicleType,
+      });
+
+      toast({
+        title: 'Başvuru Alındı',
+        description: 'Asistan başvurunuz başarıyla kaydedilmiştir. Yönetici onayından sonra belirlediğiniz e-posta ve şifre ile giriş yapabilirsiniz.',
+      });
+
+      setStage('success');
+    } catch (err: any) {
+      console.error('Error submitting application:', err);
+      toast({
+        title: 'Hata',
+        description: err.message || 'Başvuru kaydedilirken bir hata oluştu.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSubmittingApp(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F5F6F8] text-[#1F2937] relative overflow-hidden flex flex-col justify-between">
+      {/* Header */}
+      <header className="border-b border-[#E5E7EB] bg-white sticky top-0 z-30 py-3.5 shadow-sm">
+        <div className="container mx-auto px-4 sm:px-6 md:px-12 flex justify-between items-center relative min-h-[44px]">
+          {/* Sol: Menü Butonu */}
+          <div className="flex items-center z-10">
+            {currentAssistant && currentAssistant.active !== false ? (
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-white hover:bg-gray-50 border border-[#E5E7EB] text-[#1F2937] text-xs font-bold transition-all cursor-pointer shrink-0 shadow-sm flex items-center gap-1.5"
+                aria-label="Asistan Menüsü"
+                title="Asistan Menüsü"
+              >
+                <Menu className="w-4 h-4 text-[#1F2937]" />
+                <span>Menü</span>
+              </button>
+            ) : (
+              <div className="w-11 h-11" />
+            )}
+          </div>
+
+          {/* Orta: Tam Ortalanmış Çevrimiçi / Çevrimdışı Toggle */}
+          <div className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center pointer-events-auto z-10">
+            {currentAssistant && currentAssistant.active !== false && (
+              <button
+                type="button"
+                onClick={handleToggleOnline}
+                className={`px-4 sm:px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all duration-200 cursor-pointer shadow-sm border active:scale-95 ${
+                  isOnline
+                    ? 'bg-emerald-50 text-[#10B981] border-emerald-300'
+                    : 'bg-white text-[#6B7280] border-[#E5E7EB] hover:bg-gray-50'
+                }`}
+                title={isOnline ? 'Çevrimdışı olmak için dokunun' : 'Çevrimiçi olmak için dokunun'}
+              >
+                <div className={`w-2.5 h-2.5 rounded-full transition-all duration-200 ${
+                  isOnline ? 'bg-[#10B981]' : 'bg-gray-400'
+                }`} />
+                <span className="tracking-wider uppercase">{isOnline ? 'ÇEVRİMİÇİ' : 'ÇEVRİMDIŞI'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Sağ: Görevleri Yenile Butonu */}
+          <div className="flex items-center z-10">
+            <button
+              type="button"
+              onClick={fetchAssistantOrders}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-gray-50 border border-[#E5E7EB] text-[#1F2937] text-xs font-bold transition-all cursor-pointer shrink-0 shadow-sm flex items-center gap-1.5"
+              title="Görevleri Yenile"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#1F2937]" />
+              <span className="hidden sm:inline">Yenile</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Aktif Görev Uyarısı - ÇEVRİM İÇİ butonunun hemen altında */}
+        {activeOrders.length > 0 && currentAssistant && currentAssistant.active !== false && (
+          <div className="container mx-auto px-4 sm:px-6 md:px-12 mt-3">
+            <div className="w-full bg-[#FEE2E2] text-[#B91C1C] p-3 sm:p-3.5 rounded-[12px] flex items-center justify-center sm:justify-start gap-2.5 text-xs sm:text-sm font-bold border border-red-200/80 shadow-sm transition-all">
+              <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-[#B91C1C] shrink-0" />
+              <span className="leading-snug text-center sm:text-left">Devam eden göreviniz olduğu için çevrim dışı olamazsınız.</span>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="container mx-auto px-4 sm:px-6 md:px-12 py-4 sm:py-6 flex-grow flex flex-col items-center justify-start relative z-10 max-w-4xl">
+        {authLoading ? (
+          <div className="w-full py-20 flex flex-col items-center justify-center gap-4 text-center">
+            <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin" />
+            <p className="text-xs text-[#6B7280]">Asistan oturum bilgileri kontrol ediliyor...</p>
+          </div>
+        ) : currentAssistant && currentAssistant.active !== false ? (
+          /* ONAYLI VE AKTİF ASİSTAN EKRANI */
+          <div className="w-full space-y-4">
+            {/* Talep Odaklı Tab Barı (Bekleyen Talep, Aktif Talep) */}
+            <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-[#E5E7EB] w-full shadow-sm">
+              <button
+                type="button"
+                onClick={() => setPanelTab('pending')}
+                className={`py-2.5 px-2 sm:px-3 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 ${
+                  panelTab === 'pending'
+                    ? 'bg-[#2563EB] text-white font-bold shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#1F2937] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <span>Bekleyen Talep</span>
+                {pendingOrders.length > 0 && (
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    panelTab === 'pending' ? 'bg-white text-[#2563EB]' : 'bg-[#E5E7EB] text-[#374151]'
+                  }`}>
+                    {pendingOrders.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPanelTab('active')}
+                className={`py-2.5 px-2 sm:px-3 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer flex items-center justify-center gap-1.5 ${
+                  panelTab === 'active'
+                    ? 'bg-[#2563EB] text-white font-bold shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#1F2937] hover:bg-[#F8FAFC]'
+                }`}
+              >
+                <span>Aktif Talep</span>
+                {activeOrders.length > 0 && (
+                  <span className={`w-2 h-2 rounded-full ${panelTab === 'active' ? 'bg-white' : 'bg-[#10B981]'}`} />
+                )}
+              </button>
+            </div>
+
+              {/* TAB CONTENT AREAS */}
+
+              {/* TAB 1: BEKLEYEN GÖREVLER */}
+              {panelTab === 'pending' && (
+                <div className="space-y-3">
+                  {activeOrders.length > 0 && (
+                    <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold p-3 rounded-2xl text-center shadow-sm">
+                      Aktif bir göreviniz devam ettiği için yeni görev kabul edemezsiniz.
+                    </div>
+                  )}
+
+                  {pendingOrders.length === 0 ? (
+                    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center shadow-sm space-y-2">
+                      <h3 className="text-base font-bold text-[#1F2937]">Bekleyen görev bulunmuyor.</h3>
+                      <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
+                        Yeni gelen saha siparişleri burada listelenecektir. Çevrimiçi kaldığınızdan emin olun.
+                      </p>
+                    </div>
+                  ) : (
+                    pendingOrders.map((order) => {
+                      const r = resolveTaskFields(order);
+                      const isBirak = r.service_action === 'birak';
+                      const isGecerken = r.service_type === 'gecerken';
+
+                      const serviceLabel = `${isGecerken ? 'Geçerken UĞRA' : 'Hemen UĞRA'} → ${isBirak ? 'Hazır Olanı Bırak' : 'Hazır Olanı Al'}`;
+                      const targetAddress = isBirak 
+                        ? (r.delivery_address || r.customer_address || r.pickup_address || 'Teslim adresi belirtilmedi')
+                        : (r.pickup_address || r.customer_address || r.delivery_address || 'Müşteri konumu belirtilmedi');
+                      const targetAddressDetail = isBirak ? r.delivery_address_detail : r.pickup_address_detail;
+
+                      return (
+                        <motion.div
+                          key={order.id}
+                          initial={{ opacity: 0, y: 8 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="bg-white border border-[#E5E7EB] p-4 sm:p-5 rounded-2xl shadow-sm space-y-3.5 relative"
+                        >
+                          {/* En Üstte Büyük ve Belirgin Hizmet Tipi Banner'ı */}
+                          <div className="bg-[#F8FAFC] border border-[#E5E7EB] p-3 rounded-xl flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wide flex items-center gap-1.5 border ${
+                                isGecerken
+                                  ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                              }`}>
+                                {isGecerken ? (
+                                  <Clock className="w-3.5 h-3.5 text-[#2563EB]" />
+                                ) : (
+                                  <Zap className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
+                                )}
+                                <span>{serviceLabel}</span>
+                              </span>
+                            </div>
+                            <span className="text-xs font-mono font-bold text-[#6B7280]">#{r.order_number}</span>
+                          </div>
+
+                          {/* Adres: Müşteri Konumu (Hazır Olanı Al) VEYA Teslim Adresi (Hazır Olanı Bırak) */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6B7280] uppercase tracking-wider">
+                              <MapPin className="w-3.5 h-3.5 text-[#2563EB]" />
+                              <span>{isBirak ? 'Teslim Adresi' : 'Müşteri Konumu'}</span>
+                            </div>
+                            <p className="font-semibold text-sm text-[#1F2937] leading-snug">
+                              {targetAddress}
+                            </p>
+                            {targetAddressDetail && (
+                              <p className="text-xs text-[#6B7280] italic pt-0.5">
+                                • Detay: {targetAddressDetail}
+                              </p>
+                            )}
+                          </div>
+
+                          {/* Müşteri Teklifi */}
+                          <div className="bg-emerald-50/70 border border-emerald-200 p-3.5 rounded-xl flex items-center justify-between">
+                            <div>
+                              <span className="text-[10px] font-extrabold text-[#10B981] uppercase tracking-wider block">MÜŞTERİ TEKLİFİ</span>
+                              <span className="text-[11px] text-emerald-800 font-medium">Asistana aktarılacak teklif tutarı</span>
+                            </div>
+                            <span className="text-xl font-extrabold text-[#10B981] font-mono">
+                              {r.customer_price || order.total_price || r.courier_net || 0} TL
+                            </span>
+                          </div>
+
+                          {/* Müşteri Notu */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6B7280] uppercase tracking-wider">
+                              <FileText className="w-3.5 h-3.5 text-[#6B7280]" />
+                              <span>Müşteri Notu</span>
+                            </div>
+                            <p className="text-xs text-[#374151] leading-relaxed font-medium whitespace-pre-line">
+                              {r.task_description || r.notes || 'Not belirtilmemiş.'}
+                            </p>
+                          </div>
+
+                          {/* Sipariş kabul et & Reddet Butonları */}
+                          <div className="pt-1 grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              disabled={actionLoading === order.id || activeOrders.length > 0}
+                              onClick={() => handleAcceptOrder(order.id)}
+                              className="py-3 rounded-xl bg-[#10B981] hover:bg-emerald-600 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-sm flex items-center justify-center gap-1.5"
+                            >
+                              {actionLoading === order.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-white" />
+                              ) : (
+                                <span>Kabul Et</span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionLoading === order.id}
+                              onClick={() => handleRejectOrder(order.id)}
+                              className="py-3 rounded-xl bg-white hover:bg-red-50 text-[#EF4444] border border-[#EF4444] font-bold text-xs uppercase tracking-wider transition-all cursor-pointer shadow-sm flex items-center justify-center gap-1.5"
+                            >
+                              <span>Reddet</span>
+                            </button>
+                          </div>
+                        </motion.div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* TAB 2: AKTİF GÖREV */}
+              {panelTab === 'active' && (
+                <div className="space-y-3">
+                  {activeOrders.length === 0 ? (
+                    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center shadow-sm space-y-2">
+                      <h3 className="text-base font-bold text-[#1F2937]">Aktif Saha Görevi Bulunmuyor</h3>
+                      <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
+                        Bekleyen görevler sekmesinden yeni bir sipariş kabul ettiğinizde aktif görev detayları burada görüntülenecektir.
+                      </p>
+                    </div>
+                  ) : (
+                    activeOrders.map((order) => {
+                      const r = resolveTaskFields(order);
+                      const currentStatus = order.status || r.status;
+
+                      return (
+                        <motion.div
+                          key={order.id}
+                          initial={{ opacity: 0, scale: 0.99 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          className="bg-white border border-[#E5E7EB] p-4 sm:p-5 rounded-2xl space-y-3 shadow-sm relative"
+                        >
+                          {/* 1. Sipariş No & Service Badge Header */}
+                          <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                                r.service_type === 'gecerken'
+                                  ? 'bg-blue-50 text-[#2563EB] border-blue-200'
+                                  : 'bg-emerald-50 text-[#10B981] border-emerald-200'
+                              }`}>
+                                {r.service_type === 'gecerken' ? 'Geçerken UĞRA' : 'Hemen UĞRA'}
+                              </span>
+                              <span className="font-mono text-xs text-[#6B7280]">
+                                #{r.order_number}
+                              </span>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-[#F3F4F6] text-[#374151] border border-[#E5E7EB] uppercase tracking-wider">
+                              {currentStatus === 'rezerve' || currentStatus === 'accepted' ? 'Rezerve' :
+                               currentStatus === 'dogrulandi' ? 'Doğrulandı' :
+                               currentStatus === 'yolda' || currentStatus === 'kuryede' || currentStatus === 'teslimatta' ? 'Yolda' :
+                               currentStatus === 'teslim_edildi' || currentStatus === 'tamamlandi' ? 'Teslim Edildi' : currentStatus}
+                            </span>
+                          </div>
+
+                          {/* 2. Yapılacak İş */}
+                          <TaskDescriptionCard description={r.task_description} />
+
+                          {/* 3. Müşteri Teklifi */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] flex items-center justify-between text-xs">
+                            <div className="text-left">
+                              <div className="text-[10px] text-[#6B7280] font-bold uppercase tracking-wider">MÜŞTERİ TEKLİFİ</div>
+                              <div className="text-xs text-[#6B7280]">Müşterinin sunduğu teklif tutarı</div>
+                            </div>
+                            <div className="font-bold text-[#10B981] text-lg font-mono">
+                              {r.customer_price || order.total_price || r.courier_net || 0} TL
+                            </div>
+                          </div>
+
+                          {/* 4. Müşteri Bilgileri */}
+                          <CustomerInfoCard name={r.customer_name} phone={r.customer_phone} />
+
+                          {/* 5. Alınacak Adres */}
+                          {r.pickup_address && (
+                            <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] text-xs space-y-1.5 w-full min-w-0">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider flex items-center gap-1 shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+                                  ALINACAK ADRES
+                                </span>
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.pickup_address)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3 text-[#6B7280]" />
+                                  <span>Haritada Aç</span>
+                                </a>
+                              </div>
+                              <p className="text-[#1F2937] text-xs font-medium leading-relaxed break-words whitespace-pre-wrap min-w-0 w-full text-left">{r.pickup_address}</p>
+                              {r.pickup_address_detail && (
+                                <p className="text-[#6B7280] text-[11px] pt-1 border-t border-[#E5E7EB]/60 leading-normal break-words whitespace-pre-wrap min-w-0 w-full text-left">
+                                  Adres Detayı: {r.pickup_address_detail}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 6. Teslim Adresi */}
+                          {r.delivery_address && (
+                            <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] text-xs space-y-1.5 w-full min-w-0">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider flex items-center gap-1 shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] shrink-0" />
+                                  TESLİM ADRESİ
+                                </span>
+                                <a
+                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.delivery_address)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3 text-[#6B7280]" />
+                                  <span>Haritada Aç</span>
+                                </a>
+                              </div>
+                              <p className="text-[#1F2937] text-xs font-medium leading-relaxed break-words whitespace-pre-wrap min-w-0 w-full text-left">{r.delivery_address}</p>
+                              {r.delivery_address_detail && (
+                                <p className="text-[#6B7280] text-[11px] pt-1 border-t border-[#E5E7EB]/60 leading-normal break-words whitespace-pre-wrap min-w-0 w-full text-left">
+                                  Adres Detayı: {r.delivery_address_detail}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 7. Ödeme Tipi */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] flex items-center justify-between text-xs">
+                            <div className="text-left">
+                              <div className="text-[10px] text-[#6B7280] font-semibold uppercase tracking-wider">ÖDEME TİPİ</div>
+                              <div className="text-xs text-[#6B7280]">Ödeme Yöntemi</div>
+                            </div>
+                            <span className="text-xs font-medium text-[#1F2937]">
+                              {r.payment_type === 'kapida_nakit' ? 'Kapıda Nakit' :
+                               r.payment_type === 'kapida_kart' ? 'Kapıda Kart' :
+                               r.payment_type?.replace('_', ' ') || 'Kapıda Nakit'}
+                            </span>
+                          </div>
+
+                          {/* Tahmini Mesafe & Süre */}
+                          <DistanceDurationCard distance={r.distance} duration={r.duration} />
+
+                          {/* Sipariş Notu */}
+                          {r.notes && r.notes.trim() !== '' && (
+                            <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] text-xs space-y-0.5">
+                              <span className="text-[10px] font-semibold text-[#6B7280] uppercase block">Sipariş Notu</span>
+                              <p className="text-xs text-[#1F2937] font-normal leading-normal">{r.notes}</p>
+                            </div>
+                          )}
+
+                          {/* İş Akışı Butonları */}
+                          <div className="pt-1.5 border-t border-[#E5E7EB]">
+                            {(currentStatus === 'rezerve' || currentStatus === 'accepted') && (
+                              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                                <button
+                                  type="button"
+                                  disabled={actionLoading === order.id}
+                                  onClick={() => handleVerifyOrder(order.id)}
+                                  className="py-2.5 px-2 bg-[#10B981] hover:bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center justify-center transition-all"
+                                >
+                                  {actionLoading === order.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                                  ) : (
+                                    <span>Doğrulandı</span>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={actionLoading === order.id}
+                                  onClick={() => {
+                                    setCancelModalOrder(order);
+                                    setCancelReasonText('');
+                                  }}
+                                  className="py-2.5 px-2 bg-[#EF4444] hover:bg-red-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center justify-center transition-all"
+                                >
+                                  <span>Ulaşılamadı</span>
+                                </button>
+                              </div>
+                            )}
+
+                            {currentStatus === 'dogrulandi' && (
+                              <button
+                                type="button"
+                                disabled={actionLoading === order.id}
+                                onClick={() => handlePickupOrder(order.id)}
+                                className="w-full py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                              >
+                                {actionLoading === order.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                                ) : (
+                                  <span>Yola Çık</span>
+                                )}
+                              </button>
+                            )}
+
+                            {(currentStatus === 'yolda' || currentStatus === 'kuryede' || currentStatus === 'teslimatta' || currentStatus === 'in_progress' || currentStatus === 'on_the_way') && (() => {
+                              const requiresCode = Boolean(order.requires_delivery_code);
+                              const isCodeVerified = Boolean(order.delivery_code_verified || verifiedOrderIds[order.id]);
+
+                              if (requiresCode && !isCodeVerified) {
+                                return (
+                                  <div className="space-y-2 border-t border-gray-100 pt-3 mt-2">
+                                    <label className="block text-xs font-bold text-[#1F2937]">
+                                      Teslim Kodunu Doğrula
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        maxLength={6}
+                                        placeholder="6 Haneli Kod"
+                                        value={verificationCodes[order.id] || ''}
+                                        onChange={(e) => {
+                                          const val = e.target.value.replace(/\D/g, '').slice(0, 6);
+                                          setVerificationCodes(prev => ({ ...prev, [order.id]: val }));
+                                          if (verificationErrors[order.id]) {
+                                            setVerificationErrors(prev => ({ ...prev, [order.id]: '' }));
+                                          }
+                                        }}
+                                        className="flex-1 bg-gray-50 border border-gray-200 focus:border-[#2563EB] rounded-xl px-3 py-2 text-xs font-mono font-bold text-[#1F2937] outline-none text-center tracking-widest transition-all"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={verifyingOrder === order.id || !(verificationCodes[order.id] || '').trim()}
+                                        onClick={() => handleVerifyDeliveryCode(order)}
+                                        className="py-2 px-3.5 bg-[#2563EB] hover:bg-blue-600 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-sm transition-all cursor-pointer shrink-0 flex items-center justify-center"
+                                      >
+                                        {verifyingOrder === order.id ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                                        ) : (
+                                          <span>Kodu Doğrula</span>
+                                        )}
+                                      </button>
+                                    </div>
+                                    {verificationErrors[order.id] && (
+                                      <p className="text-[11px] font-bold text-[#EF4444] mt-1">
+                                        {verificationErrors[order.id]}
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={actionLoading === order.id}
+                                  onClick={() => handleCompleteOrder(order.id)}
+                                  className="w-full py-2.5 bg-[#10B981] hover:bg-emerald-600 text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-sm transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                                >
+                                  {actionLoading === order.id ? (
+                                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                                  ) : (
+                                    <span>{requiresCode ? 'Teslimi Tamamla' : 'Teslim Edildi'}</span>
+                                  )}
+                                </button>
+                              );
+                            })()}
+
+                            {(currentStatus === 'teslim_edildi' || currentStatus === 'tamamlandi' || currentStatus === 'completed') && null}
+                          </div>
+                        </motion.div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: TESLİM EDİLENLER */}
+              {panelTab === 'completed' && (
+                <div className="space-y-3">
+                  {completedOrders.length === 0 ? (
+                    <div className="bg-white border border-[#E5E7EB] rounded-2xl p-10 text-center shadow-sm space-y-2">
+                      <h3 className="text-base font-bold text-[#1F2937]">Teslim Edilen Sipariş Bulunmuyor</h3>
+                      <p className="text-xs text-[#6B7280] max-w-sm mx-auto">
+                        Tamamladığınız saha görevleri burada listelenecektir.
+                      </p>
+                    </div>
+                  ) : (
+                    completedOrders.map((order) => {
+                      const r = resolveTaskFields(order);
+                      const formattedDate = order.created_at || order.delivered_at 
+                        ? new Date(order.delivered_at || order.created_at).toLocaleDateString('tr-TR', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })
+                        : 'Tamamlandı';
+
+                      return (
+                        <div
+                          key={order.id}
+                          className="bg-white border border-[#E5E7EB] p-4 rounded-2xl shadow-sm space-y-3"
+                        >
+                          {/* Header: Status badge & Date */}
+                          <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
+                            <div className="flex items-center gap-2">
+                              <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-[#10B981] border border-emerald-200 uppercase tracking-wider">
+                                TESLİM EDİLDİ
+                              </span>
+                              <span className="font-mono text-xs text-[#6B7280]">#{r.order_number}</span>
+                            </div>
+                            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-medium bg-[#F3F4F6] text-[#6B7280] border border-[#E5E7EB]">
+                              {formattedDate}
+                            </span>
+                          </div>
+
+                          {/* Info Grid */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] space-y-0.5">
+                              <span className="text-[10px] font-semibold text-[#6B7280] uppercase block">Müşteri</span>
+                              <p className="font-medium text-[#1F2937] text-xs">{r.customer_name || 'Müşteri'}</p>
+                              {r.customer_phone && <p className="text-[#6B7280] text-[11px] font-mono">{r.customer_phone}</p>}
+                            </div>
+
+                            <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] space-y-0.5">
+                              <span className="text-[10px] font-semibold text-[#6B7280] uppercase block">Teslim Adresi</span>
+                              <p className="text-[#1F2937] text-xs font-medium line-clamp-2">{r.delivery_address || 'Teslimat Adresi'}</p>
+                            </div>
+                          </div>
+
+                          {/* Task summary if available */}
+                          {r.task_description && (
+                            <div className="bg-[#F8FAFC] px-3 py-2 rounded-xl border border-[#E5E7EB] text-xs">
+                              <span className="text-[10px] font-semibold text-[#6B7280] uppercase block">Yapılan İş</span>
+                              <p className="text-[#1F2937] font-medium text-xs line-clamp-1">{r.task_description}</p>
+                            </div>
+                          )}
+
+                          {/* Footer: Earnings & Price */}
+                          <div className="flex items-center justify-between pt-1 border-t border-[#E5E7EB] text-xs">
+                            <span className="text-[#6B7280] font-medium">
+                              Müşteri Fiyatı: <strong className="text-[#1F2937] font-mono">{r.customer_price || order.total_price} ₺</strong>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] text-[#6B7280] font-semibold uppercase">Kazanç:</span>
+                              <span className="text-base font-bold text-[#10B981] font-mono">
+                                +{r.courier_net || order.courier_net || 0} ₺
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: PROFİL */}
+              {panelTab === 'profile' && (
+                <div className="bg-white border border-[#E5E7EB] rounded-2xl p-5 md:p-6 shadow-sm space-y-5">
+                  <div className="flex items-center gap-4 border-b border-[#E5E7EB] pb-5">
+                    <div className="w-14 h-14 rounded-2xl bg-[#F3F4F6] border border-[#E5E7EB] flex items-center justify-center text-[#1F2937] text-xl font-bold">
+                      {currentAssistant.full_name?.charAt(0) || 'A'}
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-bold text-[#1F2937]">
+                        {currentAssistant.full_name || 'Saha Asistanı'}
+                      </h3>
+                      <p className="text-xs text-[#6B7280] font-semibold mt-0.5">
+                        {connectedPartner
+                          ? `Bağlı İş Ortağı: ${connectedPartner.business_name}`
+                          : 'Bağımsız Saha Asistanı'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        İsim Soyisim
+                      </span>
+                      <p className="font-medium text-[#1F2937] text-sm">{currentAssistant.full_name || '-'}</p>
+                    </div>
+
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        Telefon Numarası
+                      </span>
+                      <p className="font-medium text-[#1F2937] text-sm">{currentAssistant.phone || '-'}</p>
+                    </div>
+
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        Aktiflik Durumu
+                      </span>
+                      <p className="font-medium text-sm flex items-center gap-2">
+                        <span className={`w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-[#10B981]' : 'bg-gray-400'}`} />
+                        <span className="text-[#1F2937]">
+                          {isOnline ? 'Çevrimiçi (Saha Aktif)' : 'Çevrimdışı'}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        Bağlı Olduğu Partner
+                      </span>
+                      <p className="font-medium text-[#1F2937] text-sm">
+                        {connectedPartner?.business_name || currentAssistant.partner_id || 'Bağımsız'}
+                      </p>
+                    </div>
+
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        Görev Durumu
+                      </span>
+                      <p className="font-medium text-[#1F2937] text-sm">
+                        {activeOrders.length > 0 ? 'Görevde (Sipariş Teslimatında)' : 'Müsait (Görev Bekliyor)'}
+                      </p>
+                    </div>
+
+                    <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB]">
+                      <span className="text-[10px] font-semibold text-[#6B7280] uppercase block mb-0.5">
+                        Araç Tipi / Şehir
+                      </span>
+                      <p className="font-medium text-[#1F2937] text-sm capitalize">
+                        {currentAssistant.vehicle_type || 'Motosiklet'} • {currentAssistant.city || 'İstanbul'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#E5E7EB] flex justify-between items-center">
+                    <span className="text-xs text-[#6B7280]">
+                      Tamamlanan Sipariş Sayısı: <strong className="text-[#1F2937]">{completedOrders.length}</strong>
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="px-4 py-2 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-[#EF4444] text-xs font-bold transition-all cursor-pointer shadow-sm"
+                    >
+                      <span>Çıkış Yap</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+        ) : (
+          /* ADAY / GİRİŞ EKRANI */
+          <>
+            {/* Mode Switcher Header - Aday / Giriş Sekmeleri */}
+            <div className="w-full bg-[#E5E7EB]/70 border border-[#E5E7EB] p-1.5 rounded-2xl flex gap-2 mb-8 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setActiveTabMode('application')}
+                className={`flex-1 py-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  activeTabMode === 'application'
+                    ? 'bg-white text-[#111827] font-extrabold shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <span>Asistan Aday Başvurusu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTabMode('panel')}
+                className={`flex-1 py-3 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  activeTabMode === 'panel'
+                    ? 'bg-white text-[#111827] font-extrabold shadow-sm'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                <span>Asistan Girişi</span>
+              </button>
+            </div>
+
+            {activeTabMode === 'panel' ? (
+              /* ASİSTAN GİRİŞ EKRANI */
+              <motion.div
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-8 shadow-sm space-y-6 mx-auto"
+              >
+                <div className="text-center space-y-2">
+                  <h1 className="text-2xl font-bold text-[#111827] tracking-tight">
+                    Asistan Girişi
+                  </h1>
+                  <p className="text-xs text-[#6B7280]">
+                    Saha görevlerinizi yönetmek ve siparişleri takip etmek için giriş yapın.
+                  </p>
+                </div>
+
+                {loginError && (
+                  <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-[#EF4444] text-xs">
+                    <span>{loginError}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleAuthSubmit} className="space-y-4">
+                  <div>
+                    <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                      E-Posta
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={loginEmail}
+                      onChange={(e) => setLoginEmail(e.target.value)}
+                      placeholder="asistan@ugra.app"
+                      className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB] transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                      Şifre
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB] transition-all"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loginSubmitting}
+                    className="w-full py-3.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer shadow-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {loginSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Kontrol Ediliyor...
+                      </>
+                    ) : (
+                      <span>Giriş Yap</span>
+                    )}
+                  </button>
+                </form>
+
+                <div className="text-center pt-2 border-t border-[#E5E7EB]">
+                  <p className="text-xs text-[#6B7280]">
+                    Henüz asistan hesabınız yok mu?{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTabMode('application')}
+                      className="text-[#2563EB] underline font-bold cursor-pointer"
+                    >
+                      Başvuru Yapın
+                    </button>
+                  </p>
+                </div>
+              </motion.div>
+            ) : (
+              /* CANDIDATE APPLICATION SECTION */
+              <div className="w-full">
+            <AnimatePresence mode="wait">
+              {stage === 'form' ? (
+                <motion.div
+                  key="application-form"
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -20 }}
+                  transition={{ duration: 0.4, ease: "easeOut" }}
+                  className="bg-white border border-[#E5E7EB] rounded-2xl p-6 md:p-10 shadow-sm relative overflow-hidden"
+                >
+                  <div className="flex items-center justify-center mb-8">
+                    <div className="bg-[#F5F7FA] p-1.5 rounded-2xl border border-[#E5E7EB] flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVehicleType('motosiklet')}
+                        className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                          vehicleType === 'motosiklet'
+                            ? 'bg-white text-[#111827] font-extrabold shadow-sm'
+                            : 'text-[#6B7280] hover:text-[#111827]'
+                        }`}
+                      >
+                        Motosiklet
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVehicleType('bisiklet')}
+                        className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                          vehicleType === 'bisiklet'
+                            ? 'bg-white text-[#111827] font-extrabold shadow-sm'
+                            : 'text-[#6B7280] hover:text-[#111827]'
+                        }`}
+                      >
+                        Bisiklet
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mb-10 text-center md:text-left">
+                    <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-[#111827] mt-1">
+                      {vehicleType === 'bisiklet' ? 'Bisikletli Asistan Başvurusu' : 'Motosikletli Asistan Başvurusu'}
+                    </h1>
+                    <p className="text-xs text-[#6B7280] mt-3 leading-relaxed max-w-xl">
+                      {vehicleType === 'bisiklet' 
+                        ? 'Bisikletinizle ekibimize katılın, şehir içi çevre dostu teslimatlar yaparak esnek saatlerle kazanç elde edin.' 
+                        : 'Motosikletinizle ekibimize katılın, esnek saatlerle yüksek kazanç elde edin. Başvuru formunu doldurarak ilk adımı atın.'}
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleAppSubmit} className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          Ad Soyad
+                        </label>
+                        <input
+                          type="text"
+                          name="fullName"
+                          required
+                          value={formData.fullName}
+                          onChange={handleAppInputChange}
+                          placeholder="Adınız Soyadınız"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          Telefon Numarası
+                        </label>
+                        <input
+                          type="tel"
+                          name="phone"
+                          required
+                          value={formData.phone}
+                          onChange={handleAppInputChange}
+                          placeholder="05xx xxx xx xx"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          E-Posta Adresi <span className="text-[#EF4444]">*</span>
+                        </label>
+                        <input
+                          type="email"
+                          name="email"
+                          required
+                          value={formData.email}
+                          onChange={handleAppInputChange}
+                          placeholder="ornek@email.com"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          Giriş Şifresi <span className="text-[#EF4444]">*</span>
+                        </label>
+                        <input
+                          type="password"
+                          name="password"
+                          required
+                          minLength={6}
+                          value={formData.password}
+                          onChange={handleAppInputChange}
+                          placeholder="Giriş için kullanacağınız şifreniz"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          Çalışmak İstediğiniz Şehir
+                        </label>
+                        <input
+                          type="text"
+                          name="city"
+                          required
+                          value={formData.city}
+                          onChange={handleAppInputChange}
+                          placeholder="Örn: İstanbul"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          {vehicleType === 'bisiklet' ? 'Bisiklet Marka / Model' : 'Motosiklet Marka / Model'}
+                        </label>
+                        <input
+                          type="text"
+                          name="motorInfo"
+                          required
+                          value={formData.motorInfo}
+                          onChange={handleAppInputChange}
+                          placeholder={vehicleType === 'bisiklet' ? 'Örn: Trek FX 3' : 'Örn: Honda Forza 250'}
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className={`grid grid-cols-1 ${vehicleType === 'motosiklet' ? 'md:grid-cols-2' : 'md:grid-cols-1'} gap-5`}>
+                      {vehicleType === 'motosiklet' && (
+                        <div>
+                          <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                            Ehliyet Sınıfı
+                          </label>
+                          <input
+                            type="text"
+                            name="licenseInfo"
+                            required={vehicleType === 'motosiklet'}
+                            value={formData.licenseInfo}
+                            onChange={handleAppInputChange}
+                            placeholder="Örn: A, A2, A1"
+                            className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                          Saha / Teslimat Deneyimi
+                        </label>
+                        <input
+                          type="text"
+                          name="experience"
+                          required
+                          value={formData.experience}
+                          onChange={handleAppInputChange}
+                          placeholder="Örn: 2 Yıl Kurye Deneyimi"
+                          className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl px-4 py-3 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-[#6B7280] uppercase tracking-wider block mb-2">
+                        Ek Not / Açıklama
+                      </label>
+                      <textarea
+                        name="notes"
+                        value={formData.notes}
+                        onChange={handleAppInputChange}
+                        placeholder="Eklemek istediğiniz notlar..."
+                        rows={3}
+                        className="w-full bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-4 text-sm text-[#111827] placeholder:text-gray-400 focus:outline-none focus:border-[#2563EB] resize-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmittingApp}
+                      className="w-full bg-[#2563EB] hover:bg-blue-600 text-white font-bold py-3.5 rounded-xl transition-all cursor-pointer text-xs uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50 shadow-sm"
+                    >
+                      {isSubmittingApp ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin text-white" />
+                          <span>Gönderiliyor...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Başvuruyu Gönder</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+                  </form>
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="success-card"
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="bg-[#2A2B31] border border-[#3F414A] rounded-[2rem] p-8 md:p-16 text-center shadow-2xl relative overflow-hidden"
+                >
+                  <div className="flex flex-col items-center max-w-lg mx-auto">
+                    <div className="mb-8 select-none">
+                      <span className="text-4xl md:text-[40px] font-extrabold tracking-wider text-white">
+                        UĞRA<span className="text-[#FF7A00]">.</span>
+                      </span>
+                    </div>
+
+                    <h2 className="text-3xl font-extrabold text-white mb-4">
+                      Başvurunuz Başarıyla Alındı!
+                    </h2>
+                    
+                    <p className="text-sm text-[#A7AFBA] leading-relaxed mb-8">
+                      UĞRA<span className="text-[#FF7A00]">.</span> asistan adaylığınız sistemimize kaydedildi. Ekibimiz başvurunuzu inceledikten sonra onay sürecinde tarafınıza bilgi verilecektir.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => setStage('form')}
+                      className="bg-white text-black font-extrabold px-8 py-3.5 rounded-xl hover:bg-zinc-200 transition-all cursor-pointer text-sm"
+                    >
+                      Yeni Başvuru Yap
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+            )}
+          </>
+        )}
+      </main>
+
+      {/* Slide-in Mobile Courier Drawer (Yan Panel) */}
+      <AnimatePresence>
+        {isDrawerOpen && (
+          <>
+            {/* Backdrop */}
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              onClick={() => setIsDrawerOpen(false)}
+              className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 cursor-pointer"
+            />
+
+            {/* Slide Drawer */}
+            <motion.div
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+              className="fixed top-0 left-0 bottom-0 w-80 max-w-[85vw] bg-white border-r border-[#E5E7EB] z-50 p-6 flex flex-col justify-between overflow-y-auto shadow-xl text-[#1F2937]"
+            >
+              <div className="space-y-6">
+                {/* Header of Drawer */}
+                <div className="flex items-center justify-between pb-4 border-b border-[#E5E7EB]">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 rounded-2xl bg-[#F3F4F6] border border-[#E5E7EB] flex items-center justify-center text-[#1F2937] shrink-0 font-bold text-xl">
+                      {currentAssistant?.full_name ? currentAssistant.full_name.charAt(0).toUpperCase() : 'A'}
+                    </div>
+                    <div className="min-w-0">
+                      <h3 className="text-base font-bold text-[#1F2937] truncate">
+                        {currentAssistant?.full_name || 'Saha Asistanı'}
+                      </h3>
+                      <p className="text-xs text-[#6B7280] font-medium truncate mt-0.5">
+                        {connectedPartner ? connectedPartner.business_name : 'Saha Asistanı'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsDrawerOpen(false)}
+                    className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#6B7280] hover:text-[#1F2937] transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-5 h-5 text-[#1F2937]" />
+                  </button>
+                </div>
+
+                {/* Drawer Menu Options */}
+                <div className="space-y-2 pt-1">
+                  {/* 1. Profil */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelTab('profile');
+                      setIsDrawerOpen(false);
+                    }}
+                    className={`w-full min-h-[52px] px-4 py-3 rounded-2xl font-bold flex items-center justify-between transition-all cursor-pointer ${
+                      panelTab === 'profile' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-[#1F2937] hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <User className={`w-5 h-5 ${panelTab === 'profile' ? 'text-white' : 'text-[#6B7280]'}`} />
+                      <span className="text-sm font-semibold">Profil</span>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 ${panelTab === 'profile' ? 'text-white' : 'text-[#6B7280]'}`} />
+                  </button>
+
+                  {/* 2. Cüzdan */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveModal('wallet');
+                      setIsDrawerOpen(false);
+                    }}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl font-bold flex items-center justify-between text-[#1F2937] hover:bg-[#F8FAFC] transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Wallet className="w-5 h-5 text-[#6B7280]" />
+                      <span className="text-sm font-semibold">Cüzdan</span>
+                    </div>
+                    <span className="text-xs font-mono font-bold text-[#10B981] bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-200">
+                      {completedOrders.reduce((acc, curr) => acc + (curr.courier_net || 0), 0)} ₺
+                    </span>
+                  </button>
+
+                  {/* 3. Teslim Edilenler */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPanelTab('completed');
+                      setIsDrawerOpen(false);
+                    }}
+                    className={`w-full min-h-[52px] px-4 py-3 rounded-2xl font-bold flex items-center justify-between transition-all cursor-pointer ${
+                      panelTab === 'completed' ? 'bg-[#2563EB] text-white shadow-sm' : 'text-[#1F2937] hover:bg-[#F8FAFC]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <CheckSquare className={`w-5 h-5 ${panelTab === 'completed' ? 'text-white' : 'text-[#6B7280]'}`} />
+                      <span className="text-sm font-semibold">Teslim Edilenler</span>
+                    </div>
+                    {completedOrders.length > 0 && (
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-xl ${
+                        panelTab === 'completed' ? 'bg-white/20 text-white' : 'text-[#6B7280] bg-[#F3F4F6] border border-[#E5E7EB]'
+                      }`}>
+                        {completedOrders.length}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* 4. Bildirimler */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveModal('notifications');
+                      setIsDrawerOpen(false);
+                    }}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl font-bold flex items-center justify-between text-[#1F2937] hover:bg-[#F8FAFC] transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Bell className="w-5 h-5 text-[#6B7280]" />
+                      <span className="text-sm font-semibold">Bildirimler</span>
+                    </div>
+                    <span className="text-[10px] font-bold text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-lg border border-blue-200">
+                      Aktif
+                    </span>
+                  </button>
+
+                  {/* 5. Ayarlar */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveModal('settings');
+                      setIsDrawerOpen(false);
+                    }}
+                    className="w-full min-h-[52px] px-4 py-3 rounded-2xl font-bold flex items-center justify-between text-[#1F2937] hover:bg-[#F8FAFC] transition-all cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3">
+                      <Settings className="w-5 h-5 text-[#6B7280]" />
+                      <span className="text-sm font-semibold">Ayarlar</span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#6B7280]" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Footer of Drawer */}
+              <div className="pt-4 border-t border-[#E5E7EB]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDrawerOpen(false);
+                    handleLogout();
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-[#EF4444] font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm active:scale-95"
+                >
+                  <LogOut className="w-4 h-4 text-[#EF4444]" />
+                  <span>Çıkış Yap</span>
+                </button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Cüzdan Modal */}
+      <AnimatePresence>
+        {activeModal === 'wallet' && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-6 shadow-xl space-y-5 text-[#1F2937]"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-[#10B981]">
+                    <Wallet className="w-5 h-5 text-[#10B981]" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-[#1F2937]">Cüzdanım & Hak Ediş</h3>
+                    <p className="text-xs text-[#6B7280]">Kazançlarınız ve teslimat bakiye özetiniz</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#6B7280] hover:text-[#1F2937]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Total Balance Card */}
+              <div className="bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl p-4 space-y-1.5">
+                <p className="text-[10px] text-[#6B7280] font-semibold uppercase tracking-wider">Toplam Net Kazanç</p>
+                <div className="text-2xl font-bold text-[#10B981] font-mono">
+                  {completedOrders.reduce((acc, curr) => acc + (curr.courier_net || 0), 0)} ₺
+                </div>
+                <div className="flex items-center justify-between text-xs text-[#6B7280] pt-2 border-t border-[#E5E7EB]">
+                  <span>Tamamlanan Teslimat:</span>
+                  <span className="font-bold text-[#1F2937]">{completedOrders.length} Adet</span>
+                </div>
+              </div>
+
+              {/* Stats Grid */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-[#F8FAFC] border border-[#E5E7EB] p-3 rounded-xl space-y-0.5">
+                  <span className="text-[10px] text-[#6B7280] uppercase font-semibold block">Ortalama Teslimat Net</span>
+                  <span className="text-sm font-bold text-[#1F2937] font-mono">
+                    {completedOrders.length > 0 
+                      ? Math.round((completedOrders.reduce((acc, curr) => acc + (curr.courier_net || 0), 0) / completedOrders.length)) 
+                      : 0} ₺
+                  </span>
+                </div>
+                <div className="bg-[#F8FAFC] border border-[#E5E7EB] p-3 rounded-xl space-y-0.5">
+                  <span className="text-[10px] text-[#6B7280] uppercase font-semibold block">Ödeme Durumu</span>
+                  <span className="text-xs font-semibold text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-md inline-block border border-blue-200">
+                    Haftalık Aktarım
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="w-full py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs uppercase transition-all cursor-pointer shadow-sm"
+              >
+                Kapat
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Bildirimler Modal */}
+      <AnimatePresence>
+        {activeModal === 'notifications' && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-6 shadow-xl space-y-5 text-[#1F2937]"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-center text-[#2563EB]">
+                    <Bell className="w-5 h-5 text-[#2563EB]" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-[#1F2937]">Bildirim & Ses Ayarları</h3>
+                    <p className="text-xs text-[#6B7280]">Saha bildirimleri ve ses tercihleri</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#6B7280] hover:text-[#1F2937]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="p-3.5 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[#1F2937]">Sesli Görev Uyarıları</h4>
+                    <p className="text-[11px] text-[#6B7280]">Yeni sipariş geldiğinde yüksek sesli zil çalar</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playNotificationSound();
+                      toast({ title: 'Test Sesi', description: 'Bildirim sesi çalındı.' });
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 text-[#1F2937] font-bold text-xs border border-[#E5E7EB] shadow-sm cursor-pointer"
+                  >
+                    Test Et
+                  </button>
+                </div>
+
+                <div className="p-3.5 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-semibold text-[#1F2937]">GPS Canlı Konum</h4>
+                    <p className="text-[11px] text-[#6B7280]">Çevrimiçi modda arka planda konum iletilir</p>
+                  </div>
+                  <span className="text-[10px] font-bold text-[#10B981] bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                    Etkin
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="w-full py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs uppercase transition-all cursor-pointer shadow-sm"
+              >
+                Tamam
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Ayarlar Modal */}
+      <AnimatePresence>
+        {activeModal === 'settings' && (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="w-full max-w-md bg-white border border-[#E5E7EB] rounded-2xl p-6 shadow-xl space-y-5 text-[#1F2937]"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-gray-100 border border-[#E5E7EB] flex items-center justify-center text-[#1F2937]">
+                    <Settings className="w-5 h-5 text-[#1F2937]" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-[#1F2937]">Asistan Ayarları</h3>
+                    <p className="text-xs text-[#6B7280]">Araç ve uygulama parametreleri</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#6B7280] hover:text-[#1F2937]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                <div className="p-3 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl flex items-center justify-between text-xs">
+                  <span className="text-[#6B7280]">Araç Tipi</span>
+                  <span className="font-semibold text-[#1F2937] capitalize">{currentAssistant?.vehicle_type || 'Motosiklet'}</span>
+                </div>
+                <div className="p-3 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl flex items-center justify-between text-xs">
+                  <span className="text-[#6B7280]">Çalışma Şehri</span>
+                  <span className="font-semibold text-[#1F2937]">{currentAssistant?.city || 'İstanbul'}</span>
+                </div>
+                <div className="p-3 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl flex items-center justify-between text-xs">
+                  <span className="text-[#6B7280]">Uygulama Sürümü</span>
+                  <span className="font-mono text-[#6B7280]">v2.4.0 (Saha Sürümü)</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="w-full py-2.5 bg-[#2563EB] hover:bg-blue-600 text-white font-bold rounded-xl text-xs uppercase transition-all cursor-pointer shadow-sm"
+              >
+                Kapat
+              </button>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Ulaşılamadı (İptal Sebebi) Modal */}
+      <AnimatePresence>
+        {cancelModalOrder && (
+          <div
+            className="fixed inset-0 z-[9999] flex items-center justify-center p-4"
+            style={{ backgroundColor: 'rgba(0,0,0,0.45)' }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              style={{
+                backgroundColor: '#FFFFFF',
+                boxShadow: '0 20px 50px rgba(0,0,0,0.18)'
+              }}
+              className="w-full max-w-md border border-[#E5E7EB] rounded-[18px] p-6 space-y-4 text-[#1F2937] opacity-100"
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[#E5E7EB]">
+                <div>
+                  <h3 className="text-base font-bold text-[#1F2937]">Sipariş İptal Nedeni</h3>
+                  <p className="text-xs text-[#6B7280] mt-0.5">Lütfen iptal nedenini belirtiniz</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCancelModalOrder(null);
+                    setCancelReasonText('');
+                  }}
+                  className="p-2 rounded-xl bg-[#F3F4F6] hover:bg-[#E5E7EB] text-[#6B7280] hover:text-[#1F2937] cursor-pointer transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-[#1F2937] block">İptal Sebebi</label>
+                <textarea
+                  value={cancelReasonText}
+                  onChange={(e) => setCancelReasonText(e.target.value)}
+                  placeholder="Müşteri telefonlara cevap vermiyor, adreste bulunamadı vb."
+                  rows={3}
+                  className="w-full bg-white border border-[#D1D5DB] rounded-xl p-3 text-xs text-[#1F2937] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#2563EB] focus:ring-1 focus:ring-[#2563EB]"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCancelModalOrder(null);
+                    setCancelReasonText('');
+                  }}
+                  className="flex-1 py-2.5 bg-white hover:bg-red-50 text-[#EF4444] font-bold rounded-xl text-xs uppercase border border-[#EF4444] cursor-pointer transition-colors shadow-sm"
+                >
+                  İptal
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSubmittingCancel || !cancelReasonText.trim()}
+                  onClick={() => handleCancelOrder(cancelModalOrder.id, cancelReasonText.trim())}
+                  className="flex-1 py-2.5 bg-[#EF4444] hover:bg-red-600 text-white font-bold rounded-xl text-xs uppercase transition-all cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  {isSubmittingCancel ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  ) : (
+                    <span>Onayla</span>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+
