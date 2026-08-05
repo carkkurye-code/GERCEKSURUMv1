@@ -386,52 +386,56 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     let mounted = true;
 
-    async function initAuth() {
-      if (isSupabaseConfigured && supabaseCustomer) {
-        try {
-          const { data: { session } } = await supabaseCustomer.auth.getSession();
-          console.log('[DEBUG InitAuth] Mevcut session var mı?:', !!session);
-          if (session?.user && mounted) {
-            setUser(session.user);
-            await fetchUserProfile(session.user);
-          }
-        } catch (err: any) {
-          console.error('[DEBUG InitAuth HATA] Customer Auth initialization error:', err);
-        } finally {
-          if (mounted) setLoading(false);
+    if (isSupabaseConfigured && supabaseCustomer) {
+      // 1. Fetch current session on mount to initialize user state immediately
+      supabaseCustomer.auth.getSession().then(async ({ data: { session } }: { data: { session: any } }) => {
+        if (!mounted) return;
+        console.log('[DEBUG InitAuth] getSession() sonucu session:', !!session, session?.user?.id);
+        if (session?.user) {
+          setUser(session.user);
+          await fetchUserProfile(session.user);
+        } else {
+          setUser(null);
+          setProfile(null);
+          setRole('customer');
         }
-
-        const { data: authListener } = supabaseCustomer.auth.onAuthStateChange(async (event: string | null, session: any) => {
-          console.log('[DEBUG Step 6] onAuthStateChange tetiklendi! Event:', event);
-          console.log('[DEBUG Step 7] session oluştu mu?:', !!session, session);
-          console.log('[DEBUG Step 8] user oluştu mu?:', !!session?.user, session?.user);
-
-          if (!mounted) return;
-          const currentUser = session?.user || null;
-          setUser(currentUser);
-          if (currentUser) {
-            console.log('[DEBUG Step 9] onAuthStateChange üzerinden profiles tablosuna erişiliyor...');
-            await fetchUserProfile(currentUser);
-          } else {
-            setProfile(null);
-            setRole('customer');
-          }
-          setLoading(false);
-        });
-
-        return () => {
-          authListener?.subscription?.unsubscribe();
-        };
-      } else {
+        setLoading(false);
+      }).catch((err: any) => {
+        console.error('[DEBUG InitAuth HATA] getSession hatası:', err);
         if (mounted) setLoading(false);
-      }
+      });
+
+      // 2. Register onAuthStateChange listener with proper unmount cleanup
+      const { data: authListener } = supabaseCustomer.auth.onAuthStateChange(async (event: string, session: any) => {
+        console.log('[DEBUG Step 6] onAuthStateChange tetiklendi! Event:', event);
+        console.log('[DEBUG Step 7] session var mı?:', !!session);
+        console.log('[DEBUG Step 8] user var mı?:', !!session?.user, session?.user?.id);
+
+        if (!mounted) return;
+
+        const currentUser = session?.user || null;
+        setUser(currentUser);
+
+        if (currentUser) {
+          console.log('[DEBUG Step 9] onAuthStateChange üzerinden profiles tablosuna erişiliyor...');
+          await fetchUserProfile(currentUser);
+        } else {
+          setProfile(null);
+          setRole('customer');
+        }
+        setLoading(false);
+      });
+
+      return () => {
+        mounted = false;
+        authListener?.subscription?.unsubscribe();
+      };
+    } else {
+      setLoading(false);
+      return () => {
+        mounted = false;
+      };
     }
-
-    initAuth();
-
-    return () => {
-      mounted = false;
-    };
   }, [fetchUserProfile]);
 
   const signIn = async (email: string, pass: string) => {
@@ -624,13 +628,15 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
       console.log('[DEBUG Step 7] Session oluştu mu?:', !!data?.session ? 'EVET' : 'HAYIR', data?.session);
       console.log('[DEBUG Step 8] User oluştu mu?:', !!data?.user ? 'EVET' : 'HAYIR', data?.user);
 
-      if (data?.user) {
-        setUser(data.user);
-        console.log('[DEBUG Step 9] profiles tablosuna erişiliyor... User ID:', data.user.id);
-        const userProf = await fetchUserProfile(data.user);
+      const authenticatedUser = data?.user || data?.session?.user || null;
+
+      if (authenticatedUser) {
+        setUser(authenticatedUser);
+        console.log('[DEBUG Step 9] profiles tablosuna erişiliyor... User ID:', authenticatedUser.id);
+        const userProf = await fetchUserProfile(authenticatedUser);
         console.log('[DEBUG Step 9] profiles sonucu (profile):', userProf);
         setLoading(false);
-        return { success: true, user: data.user, profile: userProf || undefined };
+        return { success: true, user: authenticatedUser, profile: userProf || undefined };
       }
 
       setLoading(false);
