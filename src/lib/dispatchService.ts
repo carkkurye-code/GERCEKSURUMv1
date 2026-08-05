@@ -57,6 +57,15 @@ export interface CreateOrderDispatchInput {
   requires_delivery_code?: boolean;
   delivery_code?: string | null;
   delivery_code_verified?: boolean;
+  street?: string;
+  district?: string;
+  city?: string;
+  province?: string;
+  postal_code?: string;
+  place_id?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
 }
 
 /**
@@ -151,10 +160,19 @@ export class LiveDispatchService {
         task_description: taskDesc,
         pickup_address: order.pickup_address || order.customer_address || 'Adres',
         delivery_address: order.delivery_address || order.customer_address || 'Adres',
-        pickup_lat: null,
-        pickup_lng: null,
-        delivery_lat: null,
-        delivery_lng: null,
+        pickup_lat: (order as any).pickup_lat ?? order.latitude ?? null,
+        pickup_lng: (order as any).pickup_lng ?? order.longitude ?? null,
+        delivery_lat: (order as any).delivery_lat ?? order.latitude ?? null,
+        delivery_lng: (order as any).delivery_lng ?? order.longitude ?? null,
+        street: (order as any).street ?? null,
+        district: (order as any).district ?? null,
+        city: (order as any).city ?? null,
+        province: (order as any).province ?? null,
+        postal_code: (order as any).postal_code ?? null,
+        place_id: (order as any).place_id ?? null,
+        latitude: order.latitude ?? null,
+        longitude: order.longitude ?? null,
+        accuracy: (order as any).accuracy ?? null,
         total_price: priceVal,
         customer_price: customerPriceVal,
         courier_net: courierNetVal,
@@ -180,7 +198,8 @@ export class LiveDispatchService {
         'delivery_lat', 'delivery_lng', 'total_price', 'verification_code',
         'created_at', 'updated_at', 'service_type', 'distance_km', 'estimated_minutes',
         'courier_net', 'base_price', 'fuel_cost', 'wear_cost', 'operation_cost',
-        'tax_cost', 'vat_cost', 'commission', 'customer_price'
+        'tax_cost', 'vat_cost', 'commission', 'customer_price',
+        'street', 'district', 'city', 'province', 'postal_code', 'place_id', 'latitude', 'longitude', 'accuracy'
       ];
 
       const payload: Record<string, any> = {};
@@ -249,6 +268,20 @@ export class LiveDispatchService {
             customer_address: input.delivery_address || input.pickup_address || 'Adres',
             delivery_address: input.delivery_address || 'Adres',
             pickup_address: input.pickup_address || 'Adres',
+            pickup_lat: input.pickup_lat ?? input.latitude,
+            pickup_lng: input.pickup_lng ?? input.longitude,
+            delivery_lat: input.delivery_lat ?? input.latitude,
+            delivery_lng: input.delivery_lng ?? input.longitude,
+            street: input.street,
+            district: input.district,
+            city: input.city,
+            province: input.province,
+            postal_code: input.postal_code,
+            place_id: input.place_id,
+            latitude: input.latitude,
+            longitude: input.longitude,
+            accuracy: input.accuracy,
+            location_url: input.latitude != null && input.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${input.latitude},${input.longitude}` : undefined,
             payment_type: 'kapida_nakit',
             total_price: offerPrice,
             customer_price: offerPrice,

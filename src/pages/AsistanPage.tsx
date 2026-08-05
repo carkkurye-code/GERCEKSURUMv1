@@ -56,6 +56,12 @@ export interface ResolvedTaskFields {
   pickup_address_detail: string;
   delivery_address: string;
   delivery_address_detail: string;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  delivery_lat?: number;
+  delivery_lng?: number;
+  latitude?: number;
+  longitude?: number;
   payment_type: string;
   notes: string;
   courier_net: number;
@@ -418,6 +424,11 @@ export function resolveTaskFields(item: any): ResolvedTaskFields {
   const orderNumber = item.order_number || (id ? id.slice(0, 8).toUpperCase() : 'GÖREV');
   const status = item.status || o.status || 'pending';
 
+  const pLat = item.pickup_lat ?? o.pickup_lat ?? item.latitude ?? o.latitude ?? p.latitude;
+  const pLng = item.pickup_lng ?? o.pickup_lng ?? item.longitude ?? o.longitude ?? p.longitude;
+  const dLat = item.delivery_lat ?? o.delivery_lat ?? item.latitude ?? o.latitude ?? p.latitude;
+  const dLng = item.delivery_lng ?? o.delivery_lng ?? item.longitude ?? o.longitude ?? p.longitude;
+
   const resolved: ResolvedTaskFields = {
     id,
     order_number: orderNumber,
@@ -432,6 +443,12 @@ export function resolveTaskFields(item: any): ResolvedTaskFields {
     pickup_address_detail: pickupAddressDetail,
     delivery_address: deliveryAddress,
     delivery_address_detail: deliveryAddressDetail,
+    pickup_lat: pLat,
+    pickup_lng: pLng,
+    delivery_lat: dLat,
+    delivery_lng: dLng,
+    latitude: pLat ?? dLat,
+    longitude: pLng ?? dLng,
     payment_type: paymentType || 'Kapıda Nakit',
     notes,
     courier_net: courierNet,
@@ -1520,81 +1537,130 @@ export function AsistanPage() {
                   ) : (
                     pendingOrders.map((order) => {
                       const r = resolveTaskFields(order);
-                      const isBirak = r.service_action === 'birak';
-                      const isGecerken = r.service_type === 'gecerken';
-
-                      const serviceLabel = `${isGecerken ? 'Geçerken UĞRA' : 'Hemen UĞRA'} → ${isBirak ? 'Hazır Olanı Bırak' : 'Hazır Olanı Al'}`;
-                      const targetAddress = isBirak 
-                        ? (r.delivery_address || r.customer_address || r.pickup_address || 'Teslim adresi belirtilmedi')
-                        : (r.pickup_address || r.customer_address || r.delivery_address || 'Müşteri konumu belirtilmedi');
-                      const targetAddressDetail = isBirak ? r.delivery_address_detail : r.pickup_address_detail;
 
                       return (
                         <motion.div
                           key={order.id}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          className="bg-white border border-[#E5E7EB] p-4 sm:p-5 rounded-2xl shadow-sm space-y-3.5 relative"
+                          initial={{ opacity: 0, scale: 0.99 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          className="bg-white border border-[#E5E7EB] p-4 sm:p-5 rounded-2xl space-y-3 shadow-sm relative"
                         >
-                          {/* En Üstte Büyük ve Belirgin Hizmet Tipi Banner'ı */}
-                          <div className="bg-[#F8FAFC] border border-[#E5E7EB] p-3 rounded-xl flex items-center justify-between gap-2">
+                          {/* 1. Sipariş No & Service Badge Header */}
+                          <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-2.5">
                             <div className="flex items-center gap-2">
-                              <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wide flex items-center gap-1.5 border ${
-                                isGecerken
+                              <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
+                                r.service_type === 'gecerken'
                                   ? 'bg-blue-50 text-[#2563EB] border-blue-200'
-                                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 text-[#10B981] border-emerald-200'
                               }`}>
-                                {isGecerken ? (
-                                  <Clock className="w-3.5 h-3.5 text-[#2563EB]" />
-                                ) : (
-                                  <Zap className="w-3.5 h-3.5 text-amber-600 fill-amber-500" />
-                                )}
-                                <span>{serviceLabel}</span>
+                                {r.service_type === 'gecerken' ? 'Geçerken UĞRA' : 'Hemen UĞRA'}
+                              </span>
+                              <span className="font-mono text-xs text-[#6B7280]">
+                                #{r.order_number}
                               </span>
                             </div>
-                            <span className="text-xs font-mono font-bold text-[#6B7280]">#{r.order_number}</span>
-                          </div>
-
-                          {/* Adres: Müşteri Konumu (Hazır Olanı Al) VEYA Teslim Adresi (Hazır Olanı Bırak) */}
-                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1">
-                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6B7280] uppercase tracking-wider">
-                              <MapPin className="w-3.5 h-3.5 text-[#2563EB]" />
-                              <span>{isBirak ? 'Teslim Adresi' : 'Müşteri Konumu'}</span>
-                            </div>
-                            <p className="font-semibold text-sm text-[#1F2937] leading-snug">
-                              {targetAddress}
-                            </p>
-                            {targetAddressDetail && (
-                              <p className="text-xs text-[#6B7280] italic pt-0.5">
-                                • Detay: {targetAddressDetail}
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Müşteri Teklifi */}
-                          <div className="bg-emerald-50/70 border border-emerald-200 p-3.5 rounded-xl flex items-center justify-between">
-                            <div>
-                              <span className="text-[10px] font-extrabold text-[#10B981] uppercase tracking-wider block">MÜŞTERİ TEKLİFİ</span>
-                              <span className="text-[11px] text-emerald-800 font-medium">Asistana aktarılacak teklif tutarı</span>
-                            </div>
-                            <span className="text-xl font-extrabold text-[#10B981] font-mono">
-                              {r.customer_price || order.total_price || r.courier_net || 0} TL
+                            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 uppercase tracking-wider">
+                              Bekleyen
                             </span>
                           </div>
 
-                          {/* Müşteri Notu */}
-                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] space-y-1">
-                            <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#6B7280] uppercase tracking-wider">
-                              <FileText className="w-3.5 h-3.5 text-[#6B7280]" />
-                              <span>Müşteri Notu</span>
+                          {/* 2. Yapılacak İş */}
+                          <TaskDescriptionCard description={r.task_description} />
+
+                          {/* 3. Müşteri Teklifi */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] flex items-center justify-between text-xs">
+                            <div className="text-left">
+                              <div className="text-[10px] text-[#6B7280] font-bold uppercase tracking-wider">MÜŞTERİ TEKLİFİ</div>
+                              <div className="text-xs text-[#6B7280]">Müşterinin sunduğu teklif tutarı</div>
                             </div>
-                            <p className="text-xs text-[#374151] leading-relaxed font-medium whitespace-pre-line">
-                              {r.task_description || r.notes || 'Not belirtilmemiş.'}
-                            </p>
+                            <div className="font-bold text-[#10B981] text-lg font-mono">
+                              {r.customer_price || order.total_price || r.courier_net || 0} TL
+                            </div>
                           </div>
 
+                          {/* 4. Müşteri Bilgileri */}
+                          <CustomerInfoCard name={r.customer_name} phone={r.customer_phone} />
+
+                          {/* 5. Alınacak Adres */}
+                          {r.pickup_address && (
+                            <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] text-xs space-y-1.5 w-full min-w-0">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider flex items-center gap-1 shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] shrink-0" />
+                                  ALINACAK ADRES
+                                </span>
+                                <a
+                                  href={r.pickup_lat != null && r.pickup_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.pickup_lat},${r.pickup_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.pickup_address)}`)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3 text-[#6B7280]" />
+                                  <span>Haritada Aç</span>
+                                </a>
+                              </div>
+                              <p className="text-[#1F2937] text-xs font-medium leading-relaxed break-words whitespace-pre-wrap min-w-0 w-full text-left">{r.pickup_address}</p>
+                              {r.pickup_address_detail && (
+                                <p className="text-[#6B7280] text-[11px] pt-1 border-t border-[#E5E7EB]/60 leading-normal break-words whitespace-pre-wrap min-w-0 w-full text-left">
+                                  Adres Detayı: {r.pickup_address_detail}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 6. Teslim Adresi */}
+                          {r.delivery_address && (
+                            <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] text-xs space-y-1.5 w-full min-w-0">
+                              <div className="flex items-center justify-between gap-2 min-w-0">
+                                <span className="text-[10px] font-semibold text-[#6B7280] uppercase tracking-wider flex items-center gap-1 shrink-0">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] shrink-0" />
+                                  TESLİM ADRESİ
+                                </span>
+                                <a
+                                  href={r.delivery_lat != null && r.delivery_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.delivery_lat},${r.delivery_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.delivery_address)}`)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3 text-[#6B7280]" />
+                                  <span>Haritada Aç</span>
+                                </a>
+                              </div>
+                              <p className="text-[#1F2937] text-xs font-medium leading-relaxed break-words whitespace-pre-wrap min-w-0 w-full text-left">{r.delivery_address}</p>
+                              {r.delivery_address_detail && (
+                                <p className="text-[#6B7280] text-[11px] pt-1 border-t border-[#E5E7EB]/60 leading-normal break-words whitespace-pre-wrap min-w-0 w-full text-left">
+                                  Adres Detayı: {r.delivery_address_detail}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 7. Ödeme Tipi */}
+                          <div className="bg-[#F8FAFC] p-3.5 rounded-xl border border-[#E5E7EB] flex items-center justify-between text-xs">
+                            <div className="text-left">
+                              <div className="text-[10px] text-[#6B7280] font-semibold uppercase tracking-wider">ÖDEME TİPİ</div>
+                              <div className="text-xs text-[#6B7280]">Ödeme Yöntemi</div>
+                            </div>
+                            <span className="text-xs font-medium text-[#1F2937]">
+                              {r.payment_type === 'kapida_nakit' ? 'Kapıda Nakit' :
+                               r.payment_type === 'kapida_kart' ? 'Kapıda Kart' :
+                               r.payment_type?.replace('_', ' ') || 'Kapıda Nakit'}
+                            </span>
+                          </div>
+
+                          {/* Tahmini Mesafe & Süre */}
+                          <DistanceDurationCard distance={r.distance} duration={r.duration} />
+
+                          {/* Sipariş Notu */}
+                          {r.notes && r.notes.trim() !== '' && (
+                            <div className="bg-[#F8FAFC] p-3 rounded-xl border border-[#E5E7EB] text-xs space-y-0.5">
+                              <span className="text-[10px] font-semibold text-[#6B7280] uppercase block">Sipariş Notu</span>
+                              <p className="text-xs text-[#1F2937] font-normal leading-normal">{r.notes}</p>
+                            </div>
+                          )}
+
                           {/* Sipariş kabul et & Reddet Butonları */}
-                          <div className="pt-1 grid grid-cols-2 gap-2.5">
+                          <div className="pt-1.5 border-t border-[#E5E7EB] grid grid-cols-2 gap-2.5">
                             <button
                               type="button"
                               disabled={actionLoading === order.id || activeOrders.length > 0}
@@ -1693,7 +1759,7 @@ export function AsistanPage() {
                                   ALINACAK ADRES
                                 </span>
                                 <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.pickup_address)}`}
+                                  href={r.pickup_lat != null && r.pickup_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.pickup_lat},${r.pickup_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.pickup_address)}`)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"
@@ -1720,7 +1786,7 @@ export function AsistanPage() {
                                   TESLİM ADRESİ
                                 </span>
                                 <a
-                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.delivery_address)}`}
+                                  href={r.delivery_lat != null && r.delivery_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.delivery_lat},${r.delivery_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.delivery_address)}`)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="px-2.5 py-1 bg-white hover:bg-gray-50 text-[#1F2937] border border-[#E5E7EB] font-bold text-[10px] rounded-lg shadow-sm cursor-pointer transition-all shrink-0 ml-auto flex items-center gap-1"

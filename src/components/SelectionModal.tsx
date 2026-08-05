@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogTitle, DialogClose } from '@/components/ui
 import { InteractiveCard } from '@/components/ui/InteractiveCard';
 import { useToast } from '@/hooks/use-toast';
 import { LiveDispatchService } from '@/lib/dispatchService';
+import { getAccurateLocationAndAddress, StructuredAddress } from '@/services/gpsLocationService';
 import { SUPPORTED_DISTRICTS, isDistrictSupported, extractZoneFromAddress, validateServiceArea } from '@/lib/locationUtils';
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
@@ -56,6 +57,8 @@ export function SelectionModal({
   const [isTermsOpen, setIsTermsOpen] = useState(false);
 
   const [isLocatingGPS, setIsLocatingGPS] = useState(false);
+  const [gpsStatusMsg, setGpsStatusMsg] = useState<string>('');
+  const [structuredGpsAddress, setStructuredGpsAddress] = useState<StructuredAddress | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   const activePickupAddr = serviceType === 'al' ? pickupLocation : userLocation;
@@ -184,67 +187,35 @@ export function SelectionModal({
     setStep('selection');
   };
 
-  const handleGPSDetect = () => {
+  const handleGPSDetect = async () => {
     setIsLocatingGPS(true);
+    setGpsStatusMsg('Konum doğrulanıyor...');
 
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const lat = position.coords.latitude;
-          const lon = position.coords.longitude;
+    try {
+      const addressData = await getAccurateLocationAndAddress((status) => {
+        setGpsStatusMsg(status.text);
+      });
 
-          try {
-            const res = await fetch(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`,
-              {
-                headers: {
-                  'Accept-Language': 'tr-TR,tr;q=0.9',
-                },
-              }
-            );
-
-            if (res.ok) {
-              const data = await res.json();
-              if (data && data.address) {
-                const a = data.address;
-                const place = a.amenity || a.building || a.shop || a.tourism || a.leisure || '';
-                const road = a.road || a.pedestrian || a.footway || '';
-                const houseNum = a.house_number ? `No:${a.house_number}` : '';
-                const street = [road, houseNum].filter(Boolean).join(' ');
-                const neighborhood = a.suburb || a.neighbourhood || a.quarter || '';
-                const district = a.district || a.city_district || a.town || '';
-                const city = a.province || a.city || a.state || '';
-
-                const parts = [place, street, neighborhood, district, city].filter(Boolean);
-
-                if (parts.length > 0) {
-                  setUserLocation(parts.join(', '));
-                  setIsLocatingGPS(false);
-                  return;
-                } else if (data.display_name) {
-                  const shortName = data.display_name.split(',').slice(0, 4).map((s: string) => s.trim()).join(', ');
-                  setUserLocation(shortName);
-                  setIsLocatingGPS(false);
-                  return;
-                }
-              }
-            }
-          } catch (e) {
-            console.error('Reverse geocoding error:', e);
-          }
-
-          setUserLocation('Mevcut Konum');
-          setIsLocatingGPS(false);
-        },
-        () => {
-          setUserLocation('Mevcut Konum');
-          setIsLocatingGPS(false);
-        },
-        { timeout: 8000 }
-      );
-    } else {
-      setUserLocation('Mevcut Konum');
+      setStructuredGpsAddress(addressData);
+      setUserLocation(addressData.formatted_address);
+      toast({
+        title: 'Konum Doğrulandı',
+        description: `Adresiniz yüksek hassasiyetle belirlendi (${addressData.accuracy.toFixed(0)}m).`,
+        variant: 'plain',
+      });
+    } catch (err: any) {
+      console.error('GPS Detection failed:', err);
+      toast({
+        title: 'Konum Alınamadı',
+        description: err?.message || 'Konumunuz alınırken bir hata oluştu.',
+        variant: 'destructive',
+      });
+      if (!userLocation) {
+        setUserLocation('Mevcut Konum');
+      }
+    } finally {
       setIsLocatingGPS(false);
+      setGpsStatusMsg('');
     }
   };
 
@@ -291,6 +262,19 @@ export function SelectionModal({
         customer_phone: customerPhone.trim(),
         pickup_address: pickupAddr || 'Adapazarı',
         delivery_address: dropoffAddr || 'Serdivan',
+        pickup_lat: structuredGpsAddress?.latitude,
+        pickup_lng: structuredGpsAddress?.longitude,
+        delivery_lat: structuredGpsAddress?.latitude,
+        delivery_lng: structuredGpsAddress?.longitude,
+        street: structuredGpsAddress?.street,
+        district: structuredGpsAddress?.district,
+        city: structuredGpsAddress?.city,
+        province: structuredGpsAddress?.province,
+        postal_code: structuredGpsAddress?.postal_code,
+        place_id: structuredGpsAddress?.place_id,
+        latitude: structuredGpsAddress?.latitude,
+        longitude: structuredGpsAddress?.longitude,
+        accuracy: structuredGpsAddress?.accuracy,
         address_detail: addressDetail.trim(),
         customer_name: profile?.full_name || user?.user_metadata?.full_name || 'Müşteri',
         total_price: offerNum,
@@ -592,6 +576,12 @@ export function SelectionModal({
                             <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
                           </button>
                         </div>
+                        {gpsStatusMsg && (
+                          <p className="mt-1 text-[11px] text-amber-400 font-medium animate-pulse flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin inline" />
+                            {gpsStatusMsg}
+                          </p>
+                        )}
                       </div>
                     </>
                   )}
@@ -621,6 +611,12 @@ export function SelectionModal({
                             <span>{isLocatingGPS ? 'Alınıyor...' : 'Mevcut Konum'}</span>
                           </button>
                         </div>
+                        {gpsStatusMsg && (
+                          <p className="mt-1 text-[11px] text-amber-400 font-medium animate-pulse flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin inline" />
+                            {gpsStatusMsg}
+                          </p>
+                        )}
                       </div>
 
                       {/* Field 3: Bırakılacak Adres */}

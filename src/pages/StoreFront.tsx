@@ -16,6 +16,7 @@ import { CustomerTrackingService } from '@/services/customerTracking';
 import { NotificationService } from '@/services/notificationService';
 import { CustomerTrackingState } from '@/types/customerTracking';
 import { LiveDispatchService } from '@/lib/dispatchService';
+import { getAccurateLocationAndAddress, StructuredAddress } from '@/services/gpsLocationService';
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
 
@@ -378,104 +379,33 @@ export function StoreFront() {
     return () => clearInterval(interval);
   }, [orderSuccess, createdTaskId]);
 
-  const handleGetLocation = () => {
-    if (!navigator.geolocation) {
+  const [structuredGpsAddress, setStructuredGpsAddress] = useState<StructuredAddress | null>(null);
+
+  const handleGetLocation = async () => {
+    setIsLocating(true);
+    setLocationStatusMsg({ type: 'info', text: 'Konum doğrulanıyor...' });
+
+    try {
+      const addressData = await getAccurateLocationAndAddress((status) => {
+        setLocationStatusMsg(status);
+      });
+
+      setStructuredGpsAddress(addressData);
+      setGpsLocation({ lat: addressData.latitude, lng: addressData.longitude });
+      setCustAddress(addressData.formatted_address);
+      setLocationStatusMsg({
+        type: 'success',
+        text: `Konumunuz yüksek hassasiyetle belirlendi (${addressData.accuracy.toFixed(0)}m).`,
+      });
+    } catch (err: any) {
+      console.error('StoreFront location error:', err);
       setLocationStatusMsg({
         type: 'error',
-        text: 'Tarayıcınız konum servislerini desteklemiyor.'
+        text: err?.message || 'Konumunuz alınırken bir hata oluştu.',
       });
-      return;
+    } finally {
+      setIsLocating(false);
     }
-
-    setIsLocating(true);
-    setLocationStatusMsg(null);
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const lat = position.coords.latitude;
-        const lng = position.coords.longitude;
-        setGpsLocation({ lat, lng });
-
-        try {
-          const response = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-            {
-              headers: {
-                'Accept-Language': 'tr,tr-TR;q=0.9,en;q=0.8'
-              }
-            }
-          );
-
-          if (response.ok) {
-            const data = await response.json();
-            const addressParts: string[] = [];
-
-            if (data.address) {
-              const road = data.address.road || data.address.pedestrian || data.address.suburb || data.address.neighbourhood;
-              const number = data.address.house_number ? `No: ${data.address.house_number}` : '';
-              const district = data.address.quarter || data.address.district || data.address.suburb || data.address.town || data.address.city_district;
-              const city = data.address.city || data.address.province || data.address.state || data.address.county;
-
-              if (road) addressParts.push(road);
-              if (number) addressParts.push(number);
-              if (district) addressParts.push(district);
-              if (city) addressParts.push(city);
-            }
-
-            const formattedAddress = addressParts.length >= 2
-              ? addressParts.join(', ')
-              : (data.display_name || `GPS Konumu (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
-
-            setCustAddress(formattedAddress);
-            setLocationStatusMsg({
-              type: 'success',
-              text: 'Konumunuz alındı ve adrese aktarıldı.'
-            });
-          } else {
-            const fallbackAddr = `GPS Konumu (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
-            if (!custAddress.trim()) {
-              setCustAddress(fallbackAddr);
-            }
-            setLocationStatusMsg({
-              type: 'success',
-              text: 'GPS konumunuz alındı.'
-            });
-          }
-        } catch (err) {
-          console.error('Reverse geocoding error:', err);
-          const fallbackAddr = `GPS Konumu (${lat.toFixed(5)}, ${lng.toFixed(5)})`;
-          if (!custAddress.trim()) {
-            setCustAddress(fallbackAddr);
-          }
-          setLocationStatusMsg({
-            type: 'success',
-            text: 'GPS konumunuz alındı.'
-          });
-        } finally {
-          setIsLocating(false);
-        }
-      },
-      (error) => {
-        setIsLocating(false);
-        let errorMsg = 'Konumunuz alınırken bir hata oluştu.';
-        if (error.code === error.PERMISSION_DENIED) {
-          errorMsg = 'Konum erişimine izin verilmedi. Lütfen adresinizi manuel olarak giriniz.';
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          errorMsg = 'Konum bilgisine ulaşılamadı. Lütfen adresinizi manuel olarak giriniz.';
-        } else if (error.code === error.TIMEOUT) {
-          errorMsg = 'Konum alma zaman aşımına uğradı. Lütfen adresi manuel giriniz.';
-        }
-        setLocationStatusMsg({
-          type: 'error',
-          text: errorMsg
-        });
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0
-      }
-    );
   };
 
   useEffect(() => {
@@ -684,9 +614,16 @@ export function StoreFront() {
         customer_phone: custPhone.trim(),
         customer_address: custAddress.trim(),
         delivery_address: custAddress.trim(),
-        latitude: gpsLocation?.lat,
-        longitude: gpsLocation?.lng,
-        location_url: gpsLocation ? `https://maps.google.com/?q=${gpsLocation.lat},${gpsLocation.lng}` : undefined,
+        latitude: gpsLocation?.lat || structuredGpsAddress?.latitude,
+        longitude: gpsLocation?.lng || structuredGpsAddress?.longitude,
+        location_url: gpsLocation ? `https://www.google.com/maps/search/?api=1&query=${gpsLocation.lat},${gpsLocation.lng}` : undefined,
+        street: structuredGpsAddress?.street,
+        district: structuredGpsAddress?.district,
+        city: structuredGpsAddress?.city,
+        province: structuredGpsAddress?.province,
+        postal_code: structuredGpsAddress?.postal_code,
+        place_id: structuredGpsAddress?.place_id,
+        accuracy: structuredGpsAddress?.accuracy,
         payment_type: paymentType,
         total_price: cartTotal,
         items: orderItems,

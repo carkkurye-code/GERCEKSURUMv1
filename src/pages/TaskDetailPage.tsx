@@ -336,7 +336,7 @@ export function TaskDetailPage() {
           {/* 6. HARİTADA AÇ (Alınacak Adres) */}
           {pickupAddr && (
             <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pickupAddr)}`}
+              href={r.pickup_lat != null && r.pickup_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.pickup_lat},${r.pickup_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pickupAddr)}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2 inline-flex items-center gap-1.5 px-3 py-2 bg-gray-50 hover:bg-gray-100 border border-[#E5E7EB] text-[#2563EB] font-bold text-xs rounded-xl transition-all cursor-pointer shadow-xs"
@@ -360,7 +360,7 @@ export function TaskDetailPage() {
           {/* 8. HARİTADA AÇ (Teslim Adresi) */}
           {deliveryAddr && (
             <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(deliveryAddr)}`}
+              href={r.delivery_lat != null && r.delivery_lng != null ? `https://www.google.com/maps/search/?api=1&query=${r.delivery_lat},${r.delivery_lng}` : (r.latitude != null && r.longitude != null ? `https://www.google.com/maps/search/?api=1&query=${r.latitude},${r.longitude}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(deliveryAddr)}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2 inline-flex items-center gap-1.5 px-3 py-2 bg-gray-50 hover:bg-gray-100 border border-[#E5E7EB] text-[#2563EB] font-bold text-xs rounded-xl transition-all cursor-pointer shadow-xs"

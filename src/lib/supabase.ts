@@ -723,6 +723,17 @@ export interface Order {
   latitude?: number;
   longitude?: number;
   location_url?: string;
+  street?: string;
+  district?: string;
+  city?: string;
+  province?: string;
+  postal_code?: string;
+  place_id?: string;
+  accuracy?: number;
+  pickup_lat?: number;
+  pickup_lng?: number;
+  delivery_lat?: number;
+  delivery_lng?: number;
   assistant_name?: string;
   payment_type: 'kapida_nakit' | 'kapida_kart' | 'online' | string;
   status: 'pending' | 'created' | 'accepted' | 'in_progress' | 'on_the_way' | 'bekliyor' | 'beklemede' | 'hazirlaniyor' | 'hazir' | 'yolda' | 'teslim_edildi' | 'tamamlandi' | 'iptal' | string;
@@ -2720,6 +2731,20 @@ export const db = {
       if (cols.has('notes')) {
         payload.notes = order.notes || '';
       }
+      if (cols.has('latitude') && order.latitude !== undefined) payload.latitude = order.latitude;
+      if (cols.has('longitude') && order.longitude !== undefined) payload.longitude = order.longitude;
+      if (cols.has('location_url') && order.location_url) payload.location_url = order.location_url;
+      if (cols.has('street') && order.street) payload.street = order.street;
+      if (cols.has('district') && order.district) payload.district = order.district;
+      if (cols.has('city') && order.city) payload.city = order.city;
+      if (cols.has('province') && order.province) payload.province = order.province;
+      if (cols.has('postal_code') && order.postal_code) payload.postal_code = order.postal_code;
+      if (cols.has('place_id') && order.place_id) payload.place_id = order.place_id;
+      if (cols.has('accuracy') && order.accuracy !== undefined) payload.accuracy = order.accuracy;
+      if (cols.has('pickup_lat') && order.pickup_lat !== undefined) payload.pickup_lat = order.pickup_lat;
+      if (cols.has('pickup_lng') && order.pickup_lng !== undefined) payload.pickup_lng = order.pickup_lng;
+      if (cols.has('delivery_lat') && order.delivery_lat !== undefined) payload.delivery_lat = order.delivery_lat;
+      if (cols.has('delivery_lng') && order.delivery_lng !== undefined) payload.delivery_lng = order.delivery_lng;
       if (cols.has('status')) {
         payload.status = normStatus;
       }
