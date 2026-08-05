@@ -6,7 +6,6 @@ const checkMicPermission = async (): Promise<'granted' | 'denied' | 'prompt'> =>
       const status = await navigator.permissions.query({ name: 'microphone' as PermissionName });
       return status.state;
     } catch (e) {
-      // Permission API for microphone might throw or not be supported in some browsers
       return 'prompt';
     }
   }
@@ -18,6 +17,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const recognitionRef = useRef<any>(null);
   const initialTextRef = useRef<string>('');
+  const finalTranscriptRef = useRef<string>('');
 
   const isSupported =
     typeof window !== 'undefined' &&
@@ -54,7 +54,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
 
     stopListening();
 
-    // Check microphone permission before calling start()
     const permState = await checkMicPermission();
     if (permState === 'denied') {
       setErrorMessage('Mikrofon izni verilmedi. Tarayıcı ayarlarından mikrofon erişimine izin verin.');
@@ -72,6 +71,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       recognition.lang = 'tr-TR';
 
       initialTextRef.current = currentText.trim();
+      finalTranscriptRef.current = '';
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -79,23 +79,36 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       };
 
       recognition.onresult = (event: any) => {
-        let fullSpeech = '';
-        for (let i = 0; i < event.results.length; i++) {
-          fullSpeech += event.results[i][0].transcript;
+        let interimTranscript = '';
+
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          const result = event.results[i];
+          const transcript = result[0]?.transcript || '';
+
+          if (result.isFinal) {
+            finalTranscriptRef.current += transcript;
+          } else {
+            interimTranscript += transcript;
+          }
         }
 
-        const cleanSpeech = fullSpeech.trim();
-        if (cleanSpeech) {
-          const combined = initialTextRef.current
-            ? `${initialTextRef.current} ${cleanSpeech}`
-            : cleanSpeech;
+        const currentRecognized = [finalTranscriptRef.current, interimTranscript]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(' ');
+
+        const combined = [initialTextRef.current, currentRecognized]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(' ');
+
+        if (combined) {
           onTranscript(combined);
         }
       };
 
       recognition.onerror = (event: any) => {
         const errorType = event?.error || 'unknown';
-        // Log ONLY string errorType to console, never the raw event object
         console.error('Speech recognition error:', errorType);
 
         let msg = 'Ses algılama hatası oluştu.';
