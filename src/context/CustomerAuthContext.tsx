@@ -66,18 +66,78 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
           .maybeSingle();
 
         if (!profileErr && data) {
+          const meta = authUser.user_metadata || {};
+          const metaFullName = meta.full_name || meta.name;
+          const metaAvatar = meta.avatar_url || meta.picture;
+
+          let updatedName = data.full_name;
+          let updatedAvatar = data.avatar_url;
+
+          if ((!updatedName || updatedName === 'Kullanıcı') && metaFullName) {
+            updatedName = metaFullName;
+          }
+          if (!updatedAvatar && metaAvatar) {
+            updatedAvatar = metaAvatar;
+          }
+
+          if (updatedName !== data.full_name || updatedAvatar !== data.avatar_url) {
+            await supabaseCustomer
+              .from('profiles')
+              .update({ full_name: updatedName, avatar_url: updatedAvatar })
+              .eq('id', authUser.id);
+          }
+
           loadedProfile = {
             id: data.id,
             email: data.email || authUser.email || '',
-            full_name: data.full_name || authUser.user_metadata?.full_name || '',
-            phone: data.phone || authUser.user_metadata?.phone || '',
+            full_name: updatedName || metaFullName || (authUser.email ? authUser.email.split('@')[0] : 'Kullanıcı'),
+            phone: data.phone || meta.phone || '',
             role: (data.role as UserRole) || 'customer',
             is_admin: data.is_admin || data.role === 'admin' || data.role === 'super_admin',
-            avatar_url: data.avatar_url,
+            avatar_url: updatedAvatar || metaAvatar,
             partner_id: data.partner_id,
             assistant_id: data.assistant_id,
             created_at: data.created_at,
           };
+        } else {
+          // Profile does not exist in public.profiles table yet (e.g. first Google sign in)
+          const meta = authUser.user_metadata || {};
+          const fullName = meta.full_name || meta.name || (authUser.email ? authUser.email.split('@')[0] : 'Kullanıcı');
+          const avatarUrl = meta.avatar_url || meta.picture || '';
+          const metaRole = (meta.role as UserRole) || 'customer';
+
+          const newProfile = {
+            id: authUser.id,
+            email: authUser.email || '',
+            full_name: fullName,
+            avatar_url: avatarUrl,
+            role: metaRole,
+            is_admin: false,
+            created_at: new Date().toISOString(),
+          };
+
+          const { data: upserted, error: upsertErr } = await supabaseCustomer
+            .from('profiles')
+            .upsert(newProfile, { onConflict: 'id' })
+            .select('*')
+            .maybeSingle();
+
+          if (!upsertErr && upserted) {
+            loadedProfile = {
+              id: upserted.id,
+              email: upserted.email || authUser.email || '',
+              full_name: upserted.full_name || fullName,
+              phone: upserted.phone || '',
+              role: (upserted.role as UserRole) || metaRole,
+              is_admin: upserted.is_admin || false,
+              avatar_url: upserted.avatar_url || avatarUrl,
+              partner_id: upserted.partner_id,
+              assistant_id: upserted.assistant_id,
+              created_at: upserted.created_at,
+            };
+          } else if (upsertErr) {
+            console.warn('Customer profile auto-creation warning:', upsertErr);
+          }
         }
       } catch (err) {
         console.warn('Customer profiles table query fallback:', err);
@@ -85,15 +145,17 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
 
     if (!loadedProfile) {
-      const metaRole = (authUser.user_metadata?.role as UserRole) || 'customer';
-      const isAdmin = authUser.email === 'admin@ugra.app' || authUser.user_metadata?.is_admin === true;
+      const meta = authUser.user_metadata || {};
+      const metaRole = (meta.role as UserRole) || 'customer';
+      const isAdmin = authUser.email === 'admin@ugra.app' || meta.is_admin === true;
       const computedRole: UserRole = isAdmin ? 'admin' : metaRole;
 
       loadedProfile = {
         id: authUser.id,
         email: authUser.email || '',
-        full_name: authUser.user_metadata?.full_name || (authUser.email ? authUser.email.split('@')[0] : 'Kullanıcı'),
-        phone: authUser.user_metadata?.phone || '',
+        full_name: meta.full_name || meta.name || (authUser.email ? authUser.email.split('@')[0] : 'Kullanıcı'),
+        avatar_url: meta.avatar_url || meta.picture || '',
+        phone: meta.phone || '',
         role: computedRole,
         is_admin: isAdmin,
         created_at: authUser.created_at || new Date().toISOString(),
@@ -272,62 +334,49 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setLoading(true);
 
     try {
-      if (isSupabaseConfigured && supabaseCustomer) {
-        const { data, error: oauthErr } = await supabaseCustomer.auth.signInWithOAuth({
-          provider: 'google',
-          options: {
-            redirectTo: window.location.href,
-            queryParams: {
-              access_type: 'offline',
-              prompt: 'consent',
-            },
-          },
-        });
-
-        if (oauthErr) {
-          console.warn('Supabase Google OAuth warning, falling back to instant Google session:', oauthErr);
-          return simulateGoogleLogin();
-        }
-
-        if (data?.url) {
-          window.location.href = data.url;
-          return { success: true };
-        }
+      if (!isSupabaseConfigured || !supabaseCustomer) {
+        const errorMsg = 'Supabase bağlantısı henüz yapılandırılmamış.';
+        setError(errorMsg);
+        setLoading(false);
+        return { success: false, error: errorMsg };
       }
-      return simulateGoogleLogin();
+
+      const redirectOrigin = `${window.location.origin}${window.location.pathname}`;
+
+      const { data, error: oauthErr } = await supabaseCustomer.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: redirectOrigin,
+          queryParams: {
+            access_type: 'offline',
+            prompt: 'consent',
+          },
+        },
+      });
+
+      if (oauthErr) {
+        console.error('Supabase Google OAuth hatası:', oauthErr);
+        setError(oauthErr.message);
+        setLoading(false);
+        return { success: false, error: oauthErr.message };
+      }
+
+      if (data?.url) {
+        window.location.href = data.url;
+        return { success: true };
+      }
+
+      const noUrlMsg = 'Google giriş yönlendirme bağlantısı oluşturulamadı.';
+      setError(noUrlMsg);
+      setLoading(false);
+      return { success: false, error: noUrlMsg };
     } catch (err: any) {
-      console.warn('Google auth exception, falling back to instant Google session:', err);
-      return simulateGoogleLogin();
+      const msg = err?.message || 'Google ile giriş yapılırken bir hata oluştu.';
+      console.error('Google Auth istisnası:', err);
+      setError(msg);
+      setLoading(false);
+      return { success: false, error: msg };
     }
-  };
-
-  const simulateGoogleLogin = async () => {
-    const mockEmail = 'musteri.google@gmail.com';
-    const mockUser: any = {
-      id: 'google-customer-' + Math.floor(Math.random() * 100000),
-      email: mockEmail,
-      user_metadata: {
-        full_name: 'Google Müşteri',
-        role: 'customer',
-        avatar_url: 'https://lh3.googleusercontent.com/a/default-avatar',
-      },
-      created_at: new Date().toISOString(),
-    };
-
-    setUser(mockUser);
-    setRole('customer');
-    const mockProfile: UserProfile = {
-      id: mockUser.id,
-      email: mockEmail,
-      full_name: 'Google Müşteri',
-      phone: '05550000000',
-      role: 'customer',
-      is_admin: false,
-      created_at: new Date().toISOString(),
-    };
-    setProfile(mockProfile);
-    setLoading(false);
-    return { success: true, user: mockUser, profile: mockProfile };
   };
 
   const signOut = async () => {
