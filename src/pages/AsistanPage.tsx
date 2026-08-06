@@ -1055,8 +1055,8 @@ export function AsistanPage() {
 
     if (activeOrders.length > 0) {
       toast({
-        title: 'Aktif Göreviniz Var',
-        description: 'Aktif bir göreviniz varken yeni görev kabul edemezsiniz.',
+        title: 'Aktif Siparişiniz Var',
+        description: 'Aynı anda birden fazla aktif sipariş alamazsınız.',
         variant: 'destructive',
       });
       return;

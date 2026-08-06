@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { X, Navigation, Check, MapPin, Loader2 } from 'lucide-react';
@@ -288,5 +287,5 @@ export function MapPinPickerModal({
     </div>
   );
 
-  return createPortal(modalContent, document.body);
+  return modalContent;
 }

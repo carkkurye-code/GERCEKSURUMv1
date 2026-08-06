@@ -676,7 +676,7 @@ export class LiveDispatchService {
             if (isUUID(offerId)) {
               await supabase
                 .from('dispatch_offers')
-                .update({ status: 'completed' })
+                .update({ status: 'accepted' })
                 .eq('id', offerId);
 
               const validTaskId = isUUID(orderId) ? orderId : toUUID(orderId);
