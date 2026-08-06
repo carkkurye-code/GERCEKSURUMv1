@@ -101,6 +101,7 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
     };
 
     recognition.onresult = (event: any) => {
+      console.log("ONRESULT", event.resultIndex);
       let interim = '';
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -119,6 +120,7 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
       const sessionTranscript = [finals, interim].filter(Boolean).join(' ').trim();
 
       if (sessionTranscript && onTranscriptRef.current) {
+        console.log("TRANSCRIPT", sessionTranscript);
         onTranscriptRef.current(sessionTranscript);
       }
     };
