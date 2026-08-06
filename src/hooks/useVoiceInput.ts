@@ -19,6 +19,7 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
   const [isListening, setIsListening] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const sessionFinalsRef = useRef<string[]>([]);
   const onTranscriptRef = useRef(onTranscript);
   const isListeningRef = useRef(isListening);
 
@@ -90,6 +91,8 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
       }
     }
 
+    sessionFinalsRef.current = [];
+
     const recognition = globalRecognition;
 
     recognition.onstart = () => {
@@ -98,22 +101,22 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
     };
 
     recognition.onresult = (event: any) => {
-      let finals = '';
       let interim = '';
 
-      for (let i = 0; i < event.results.length; i++) {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
         const result = event.results[i];
         const text = (result[0]?.transcript || '').trim();
         if (!text) continue;
 
         if (result.isFinal) {
-          finals += text + ' ';
+          sessionFinalsRef.current[i] = text;
         } else {
-          interim += text;
+          interim = text;
         }
       }
 
-      const sessionTranscript = [finals.trim(), interim.trim()].filter(Boolean).join(' ').trim();
+      const finals = sessionFinalsRef.current.filter(Boolean).join(' ').trim();
+      const sessionTranscript = [finals, interim].filter(Boolean).join(' ').trim();
 
       if (sessionTranscript && onTranscriptRef.current) {
         onTranscriptRef.current(sessionTranscript);
