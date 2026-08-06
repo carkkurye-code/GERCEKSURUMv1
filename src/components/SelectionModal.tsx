@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowRight, X, Navigation, ChevronLeft, Check, Loader2, Zap, Clock, Mic, MapPin } from 'lucide-react';
+import { ArrowRight, X, Navigation, ChevronLeft, Check, Loader2, Zap, Clock, MapPin } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogClose } from '@/components/ui/dialog';
 import { InteractiveCard } from '@/components/ui/InteractiveCard';
 import { useToast } from '@/hooks/use-toast';
@@ -9,7 +9,6 @@ import { SUPPORTED_DISTRICTS, isDistrictSupported, extractZoneFromAddress, valid
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
 import { MapPinPickerModal } from '@/components/MapPinPickerModal';
-import { useVoiceInput } from '@/hooks/useVoiceInput';
 
 export { SUPPORTED_DISTRICTS, isDistrictSupported, extractZoneFromAddress, validateServiceArea };
 
@@ -62,21 +61,6 @@ export function SelectionModal({
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string>('');
   const [structuredGpsAddress, setStructuredGpsAddress] = useState<StructuredAddress | null>(null);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
-
-  // Voice Input Hook
-  const voiceBaseTextRef = useRef<string>('');
-  const { isListening, isSupported: isVoiceSupported, errorMessage: voiceErrorMessage, toggleListening } = useVoiceInput((sessionText) => {
-    const base = voiceBaseTextRef.current;
-    const textToSet = base ? `${base} ${sessionText}` : sessionText;
-    setTaskDescription(textToSet);
-  });
-
-  const handleVoiceToggle = () => {
-    if (!isListening) {
-      voiceBaseTextRef.current = taskDescription.trim();
-    }
-    toggleListening();
-  };
 
   // Map Pin Picker State
   const [isMapPinModalOpen, setIsMapPinModalOpen] = useState(false);
@@ -533,34 +517,13 @@ export function SelectionModal({
                     <label className="block text-xs font-semibold text-zinc-200 mb-1.5">
                       Bize ne yapmamızı istediğini anlat.
                     </label>
-                    <div className="relative">
-                      <textarea
-                        rows={3}
-                        value={taskDescription}
-                        onChange={(e) => setTaskDescription(e.target.value)}
-                        placeholder="Ne yapılmasını istediğinizi yazın veya sesli olarak anlatın..."
-                        className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl p-3.5 pr-10 text-xs text-white resize-none outline-none transition-all duration-200"
-                      />
-                      {isVoiceSupported && (
-                        <button
-                          type="button"
-                          onClick={handleVoiceToggle}
-                          className={`absolute right-2.5 top-2.5 p-1.5 rounded-lg border transition-all cursor-pointer ${
-                            isListening
-                              ? 'bg-white/25 border-white text-white'
-                              : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'
-                          }`}
-                          title={isListening ? 'Kayıt Durdur' : 'Sesle Anlat'}
-                        >
-                          <Mic className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                    {voiceErrorMessage && (
-                      <p className="mt-1 text-[11px] text-zinc-400 text-left">
-                        {voiceErrorMessage}
-                      </p>
-                    )}
+                    <textarea
+                      rows={3}
+                      value={taskDescription}
+                      onChange={(e) => setTaskDescription(e.target.value)}
+                      placeholder="Ne yapılmasını istediğinizi yazın..."
+                      className="w-full bg-white/[0.04] hover:bg-white/[0.07] focus:bg-white/[0.07] border border-white/10 hover:border-white/20 focus:border-white/30 rounded-xl p-3.5 text-xs text-white resize-none outline-none transition-all duration-200"
+                    />
                   </div>
 
                   {/* Field 1.5: Müşteri Telefonu */}
