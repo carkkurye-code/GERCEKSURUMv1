@@ -194,9 +194,9 @@ export function MapPinPickerModal({
   };
 
   const modalContent = (
-    <div className="fixed inset-0 z-[99999] bg-black/90 backdrop-blur-md flex flex-col font-sans select-none animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[99999] bg-black/90 backdrop-blur-md flex flex-col font-sans select-none animate-in fade-in duration-200 pointer-events-auto">
       {/* Top Header */}
-      <div className="px-4 py-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between shrink-0 z-10">
+      <div className="px-4 py-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between shrink-0 relative z-30 pointer-events-auto">
         <div className="flex items-center gap-2">
           <MapPin className="w-4 h-4 text-white" />
           <span className="text-sm font-bold text-white tracking-wide">
@@ -205,22 +205,32 @@ export function MapPinPickerModal({
         </div>
         <button
           type="button"
-          onClick={onClose}
-          className="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer outline-none"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }}
+          className="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer outline-none relative z-40 pointer-events-auto"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Map Body Container */}
-      <div className="relative flex-1 w-full bg-zinc-950 overflow-hidden">
+      <div className="relative flex-1 w-full bg-zinc-950 overflow-hidden z-0 pointer-events-auto">
         <div ref={mapContainerRef} className="w-full h-full z-0" />
 
         {/* Floating Recenter Button */}
         <button
           type="button"
-          onClick={handleRecenter}
-          className="absolute bottom-4 right-4 z-10 p-3 rounded-full bg-zinc-900/90 border border-zinc-700 text-white shadow-lg hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-center"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handleRecenter();
+          }}
+          className="absolute bottom-4 right-4 z-20 p-3 rounded-full bg-zinc-900/90 border border-zinc-700 text-white shadow-lg hover:bg-zinc-800 transition-colors cursor-pointer flex items-center justify-center pointer-events-auto"
           title="Mevcut Konumuma Git"
         >
           <Navigation className="w-5 h-5" />
@@ -228,7 +238,7 @@ export function MapPinPickerModal({
       </div>
 
       {/* Bottom Panel */}
-      <div className="p-4 bg-zinc-900 border-t border-zinc-800 shrink-0 space-y-3 z-10">
+      <div className="p-4 bg-zinc-900 border-t border-zinc-800 shrink-0 space-y-3 relative z-30 pointer-events-auto">
         <div className="space-y-1">
           <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">
             Seçilen Adres
@@ -247,18 +257,28 @@ export function MapPinPickerModal({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-2.5 relative z-40 pointer-events-auto">
           <button
             type="button"
-            onClick={onClose}
-            className="py-2.5 px-4 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-zinc-300 hover:text-white text-xs font-bold transition-all cursor-pointer"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onClose();
+            }}
+            className="py-2.5 px-4 rounded-xl border border-zinc-700 hover:bg-zinc-800 text-zinc-300 hover:text-white text-xs font-bold transition-all cursor-pointer relative z-50 pointer-events-auto"
           >
             İptal
           </button>
           <button
             type="button"
-            onClick={handleConfirm}
-            className="py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              handleConfirm();
+            }}
+            className="py-2.5 px-4 rounded-xl bg-white hover:bg-zinc-200 text-black text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-sm relative z-50 pointer-events-auto"
           >
             <Check className="w-4 h-4 text-black" />
             <span>Konumu Onayla</span>
