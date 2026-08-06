@@ -228,14 +228,6 @@ export function Footer({ isCategoryPage = false }: FooterProps) {
                     Asistan Başvurusu
                   </Link>
                 </li>
-                <li>
-                  <Link
-                    href="/partner"
-                    className="text-zinc-400 hover:text-white transition-colors duration-200 cursor-pointer"
-                  >
-                    Partner Paneli
-                  </Link>
-                </li>
               </ul>
             </div>
 

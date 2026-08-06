@@ -66,7 +66,7 @@ export function SelectionModal({
   const [isMapPinModalOpen, setIsMapPinModalOpen] = useState(false);
   const [activeLocationTarget, setActiveLocationTarget] = useState<'user' | 'pickup' | 'dropoff'>('user');
 
-  const handleMapPinConfirm = (address: StructuredAddress) => {
+  const handleMapPinConfirm = useCallback((address: StructuredAddress) => {
     setStructuredGpsAddress(address);
     if (activeLocationTarget === 'pickup') {
       setPickupLocation(address.formatted_address);
@@ -75,6 +75,13 @@ export function SelectionModal({
     } else {
       setUserLocation(address.formatted_address);
     }
+  }, [activeLocationTarget]);
+
+  const handleOpenChange = (open: boolean) => {
+    if (!open && isMapPinModalOpen) {
+      return;
+    }
+    onOpenChange(open);
   };
 
   const activePickupAddr = serviceType === 'al' ? pickupLocation : userLocation;
@@ -413,9 +420,29 @@ export function SelectionModal({
 
   return (
     <>
-      <Dialog open={isOpen} onOpenChange={onOpenChange}>
+      <Dialog open={isOpen} onOpenChange={handleOpenChange}>
         <DialogContent 
           hideClose
+          onPointerDownOutside={(e) => {
+            if (isMapPinModalOpen) {
+              e.preventDefault();
+            }
+          }}
+          onInteractOutside={(e) => {
+            if (isMapPinModalOpen) {
+              e.preventDefault();
+            }
+          }}
+          onFocusOutside={(e) => {
+            if (isMapPinModalOpen) {
+              e.preventDefault();
+            }
+          }}
+          onEscapeKeyDown={(e) => {
+            if (isMapPinModalOpen) {
+              e.preventDefault();
+            }
+          }}
           className="w-[92vw] sm:w-full max-w-xl bg-transparent border-0 p-0 shadow-none overflow-visible max-h-[90dvh] flex flex-col my-auto"
         >
           <DialogTitle className="sr-only">
@@ -570,7 +597,9 @@ export function SelectionModal({
                           />
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setActiveLocationTarget('pickup');
                               setIsMapPinModalOpen(true);
                             }}
@@ -609,7 +638,9 @@ export function SelectionModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
                                 setActiveLocationTarget('user');
                                 setIsMapPinModalOpen(true);
                               }}
@@ -657,7 +688,9 @@ export function SelectionModal({
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
                                 setActiveLocationTarget('user');
                                 setIsMapPinModalOpen(true);
                               }}
@@ -691,7 +724,9 @@ export function SelectionModal({
                           />
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setActiveLocationTarget('dropoff');
                               setIsMapPinModalOpen(true);
                             }}
