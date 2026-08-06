@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ArrowRight, X, Navigation, ChevronLeft, Check, Loader2, Zap, Clock, Mic, MapPin } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogClose } from '@/components/ui/dialog';
 import { InteractiveCard } from '@/components/ui/InteractiveCard';
@@ -64,9 +64,22 @@ export function SelectionModal({
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
 
   // Voice Input Hook
-  const { isListening, isSupported: isVoiceSupported, errorMessage: voiceErrorMessage, toggleListening } = useVoiceInput((text) => {
-    setTaskDescription(text);
+  const voiceBaseTextRef = useRef<string>('');
+  const { isListening, isSupported: isVoiceSupported, errorMessage: voiceErrorMessage, toggleListening } = useVoiceInput((sessionText) => {
+    const base = voiceBaseTextRef.current;
+    if (base) {
+      setTaskDescription(`${base} ${sessionText}`);
+    } else {
+      setTaskDescription(sessionText);
+    }
   });
+
+  const handleVoiceToggle = () => {
+    if (!isListening) {
+      voiceBaseTextRef.current = taskDescription.trim();
+    }
+    toggleListening();
+  };
 
   // Map Pin Picker State
   const [isMapPinModalOpen, setIsMapPinModalOpen] = useState(false);
@@ -534,7 +547,7 @@ export function SelectionModal({
                       {isVoiceSupported && (
                         <button
                           type="button"
-                          onClick={() => toggleListening(taskDescription)}
+                          onClick={handleVoiceToggle}
                           className={`absolute right-2.5 top-2.5 p-1.5 rounded-lg border transition-all cursor-pointer ${
                             isListening
                               ? 'bg-white/25 border-white text-white'
