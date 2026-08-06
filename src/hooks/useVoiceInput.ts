@@ -101,22 +101,6 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
     };
 
     recognition.onresult = (event: any) => {
-      console.log("ONRESULT", event.resultIndex);
-      console.log("RESULTS_LENGTH", event.results ? event.results.length : 0);
-      console.log("RESULT_INDEX", event.resultIndex);
-
-      try {
-        const serializedResults = Array.from(event.results || []).map((res: any) => ({
-          isFinal: res.isFinal,
-          transcript: res[0]?.transcript,
-          confidence: res[0]?.confidence
-        }));
-        console.log("EVENT_RESULTS_MAPPED", JSON.stringify(serializedResults));
-        console.log(JSON.stringify(event.results));
-      } catch (e) {
-        console.log("JSON_STRINGIFY_FALLBACK", event.results);
-      }
-
       let interim = '';
 
       for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -135,7 +119,6 @@ export function useVoiceInput(onTranscript: (sessionText: string) => void) {
       const sessionTranscript = [finals, interim].filter(Boolean).join(' ').trim();
 
       if (sessionTranscript && onTranscriptRef.current) {
-        console.log("TRANSCRIPT", sessionTranscript);
         onTranscriptRef.current(sessionTranscript);
       }
     };

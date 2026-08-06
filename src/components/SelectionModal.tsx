@@ -68,7 +68,6 @@ export function SelectionModal({
   const { isListening, isSupported: isVoiceSupported, errorMessage: voiceErrorMessage, toggleListening } = useVoiceInput((sessionText) => {
     const base = voiceBaseTextRef.current;
     const textToSet = base ? `${base} ${sessionText}` : sessionText;
-    console.log("SET TASK", textToSet);
     setTaskDescription(textToSet);
   });
 
