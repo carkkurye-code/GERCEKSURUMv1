@@ -19,6 +19,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   const [isListening, setIsListening] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const initialTextRef = useRef<string>('');
   const onTranscriptRef = useRef(onTranscript);
   const isListeningRef = useRef(isListening);
 
@@ -83,7 +84,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
     setIsListening(false);
   }, []);
 
-  const startListening = useCallback(async (_currentText?: string) => {
+  const startListening = useCallback(async (currentText: string = '') => {
     setErrorMessage(null);
 
     if (!isSupported) {
@@ -120,6 +121,9 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       return;
     }
 
+    // Capture the existing text in textarea when session starts
+    initialTextRef.current = currentText ? currentText.trim() : '';
+
     // Attach listeners
     recognition.onstart = () => {
       console.log('Recognition Started');
@@ -131,7 +135,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       let finalText = '';
       let interimText = '';
 
-      for (let i = event.resultIndex; i < event.results.length; i++) {
+      for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i];
         const transcript = result[0]?.transcript || '';
         if (result.isFinal) {
@@ -141,10 +145,15 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
         }
       }
 
-      const currentRecognized = (finalText + interimText).trim();
+      const sessionRecognized = (finalText + interimText).trim();
 
-      if (currentRecognized && onTranscriptRef.current) {
-        onTranscriptRef.current(currentRecognized);
+      if (sessionRecognized && onTranscriptRef.current) {
+        const baseText = initialTextRef.current;
+        const combined = baseText
+          ? `${baseText}\n${sessionRecognized}`
+          : sessionRecognized;
+
+        onTranscriptRef.current(combined);
       }
     };
 
@@ -199,11 +208,11 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
     }
   }, [isSupported, getOrCreateRecognition]);
 
-  const toggleListening = useCallback((_currentText?: string) => {
+  const toggleListening = useCallback((currentText: string = '') => {
     if (isListeningRef.current) {
       stopListening();
     } else {
-      startListening();
+      startListening(currentText);
     }
   }, [stopListening, startListening]);
 
